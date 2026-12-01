@@ -124,7 +124,7 @@ docs: update installation guide
 
 4. **fork에 배포 커밋 올리기**
    - fork의 `main`이 상류보다 뒤처져 있으면 먼저 동기화합니다. 상류에 워크플로 파일 변경이 있으면 `gh` 토큰에 `workflow` 권한이 필요하니, 사용자에게 GitHub의 "Sync fork" 버튼이나 `gh auth refresh -s workflow`를 요청합니다.
-   - 배포 브랜치는 `chrome-acrylic-titlebar` 하나를 계속 씁니다. 없으면 최신 fork `main`에서 새로 만듭니다.
+   - 배포 브랜치는 버전마다 최신 fork `main`에서 `chrome-acrylic-titlebar-v<버전>`으로 새로 만듭니다. 상류는 PR을 squash로 머지해서, 이전 배포 브랜치는 상류와 갈라지고 강제 push 없이는 다시 쓸 수 없습니다. 머지 전 리뷰 대응("버전"의 예외)은 그 버전의 브랜치에 커밋을 더합니다. 1.0.0은 `chrome-acrylic-titlebar` 브랜치로 배포했습니다.
    - 그 브랜치에 `mods/chrome-acrylic-titlebar.wh.cpp`를 기준 커밋의 파일과 바이트 단위로 같게 넣고, 이 파일 하나만 바뀐 커밋 하나를 만듭니다.
      - 제목: `Chrome Acrylic Titlebar v<버전>`
      - 본문: 2단계에서 정리한 변경 목록. 상류는 이 내용을 모드 변경 이력으로 보여 줍니다.
