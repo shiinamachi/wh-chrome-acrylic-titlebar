@@ -197,6 +197,18 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('add a new namespace', log)
 
+    def test_rejects_bad_version(self):
+        code, log = self.run_main(FakeNetwork(), '--channel', 'stable',
+                                  '--version', '1.0.0.1"/><x')
+        self.assertEqual(code, 1)
+        self.assertIn('Not a Chrome version', log)
+
+    def test_single_version(self):
+        code, log = self.run_main(FakeNetwork(), '--channel', 'stable',
+                                  '--version', VERSION)
+        self.assertEqual(code, 0, log)
+        self.assertTrue(self.cache_file().exists())
+
     def test_installer_without_the_version_fails(self):
         network = FakeNetwork()
         network.installer = installer_bytes('9.9.9.9')
@@ -214,6 +226,9 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(parse_serving_versions(data),
                          ['158.0.8127.89', '158.0.8127.37'])
         self.assertEqual(parse_serving_versions({}), [])
+        self.assertEqual(
+            parse_serving_versions({'releases': [{'version': '1.2.3"/>'}]}),
+            [])
 
     def test_parse_omaha_response(self):
         installer = parse_omaha_response(OMAHA_RESPONSE)

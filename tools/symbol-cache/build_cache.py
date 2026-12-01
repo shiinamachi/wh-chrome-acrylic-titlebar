@@ -22,6 +22,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -48,6 +49,7 @@ CHROME_APP_ID = '{8A69D345-D564-463C-AFF1-A69D9E530F96}'
 SYMBOL_SERVER = 'https://chromium-browser-symsrv.commondatastorage.googleapis.com'
 USER_AGENT = 'wh-chrome-acrylic-titlebar-symbol-cache'
 
+VERSION_PATTERN = re.compile(r'\d{1,5}(\.\d{1,5}){3}')
 CACHE_SEPARATOR = '#'
 TIMEOUT = 60
 COPY_CHUNK = 1 << 20
@@ -80,7 +82,9 @@ def parse_serving_versions(data: dict) -> list[str]:
     versions = []
     for release in data.get('releases', []):
         version = release.get('version')
-        if version and version not in versions:
+        if not version or not VERSION_PATTERN.fullmatch(version):
+            continue
+        if version not in versions:
             versions.append(version)
     return versions
 
@@ -283,14 +287,14 @@ def build_one(target: Target, ap: str, names: list[str], namespace: str,
               required: list[str], out: Path, index: dict, work: Path,
               symbol_store: Path | None, comment2: str, log) -> bool:
     """Returns False if the build has a problem."""
-    log(f'{target.channel} {target.version}: looking up the installer')
     known = index['builds'].get(target.version)
     if known and (out / namespace / f'pdb_{known["pdbId"]}.txt').exists():
-        log(f'{target.version}: already done')
+        log(f'{target.channel} {target.version}: already done')
         record_build(index, target.version, target.channel, known['pdbId'],
                      namespace, known['added'])
         return True
 
+    log(f'{target.channel} {target.version}: looking up the installer')
     installer = find_installer(ap, target.version)
     installer_path = work / f'{target.version}_installer.exe'
     log(f'{target.version}: downloading {installer.size} bytes')
@@ -389,6 +393,9 @@ def main(argv: list[str] | None = None) -> int:
         log(f'Unknown channels: {unknown}')
         return 1
     if args.version:
+        if not VERSION_PATTERN.fullmatch(args.version):
+            log(f'Not a Chrome version: {args.version}')
+            return 1
         if len(channels) != 1:
             log('--version needs exactly one --channel')
             return 1
