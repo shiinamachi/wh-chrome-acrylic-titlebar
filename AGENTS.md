@@ -12,6 +12,9 @@
 
 - `chrome-acrylic-titlebar.wh.cpp`: 모드 원본. Windhawk 메타데이터, 안내문(`WindhawkModReadme`), 설정(`WindhawkModSettings`), 코드가 한 파일에 들어 있습니다.
 - `README.md`: 모드 안내문과 같은 내용입니다.
+- `tools/symbol-cache/`, `.github/workflows/symbol-cache*.yml`: 심볼 캐시를 만드는 도구와 워크플로(아래 "심볼 캐시"). 테스트는 `python -m unittest discover -s tools/symbol-cache`입니다.
+- `symbol-cache` 브랜치: 워크플로가 만드는 캐시 파일. 손으로 고치지 않습니다.
+- `docs/symbol-cache-design.md`: 심볼 캐시 설계와 확인한 사실.
 - 이 저장소에 개발 이력을 모두 남기고, 배포는 `shiinamachi/windhawk-mods`에서 합니다(아래 "배포").
 
 ## 커밋 규칙
@@ -117,6 +120,7 @@ docs: update installation guide
 3. **검증하기**
    - 기준 커밋의 파일로 "검증"의 세 가지를 모두 통과해야 합니다. 상류 검사 스크립트는 요청 시점의 상류 `main`에서 새로 받아 씁니다. 실제 Chrome 확인을 아직 하지 않은 변경이 있으면 사용자에게 알리고 진행 여부를 묻습니다.
    - README와 안내문이 같은지도 확인합니다.
+   - 기준 커밋의 `kSymbolCacheUrl` namespace에 현재 Stable·Beta 빌드의 캐시 파일이 `symbol-cache` 브랜치에 있는지, 최근 `Symbol cache` 워크플로가 성공했는지 확인합니다("심볼 캐시").
 
 4. **fork에 배포 커밋 올리기**
    - fork의 `main`이 상류보다 뒤처져 있으면 먼저 동기화합니다. 상류에 워크플로 파일 변경이 있으면 `gh` 토큰에 `workflow` 권한이 필요하니, 사용자에게 GitHub의 "Sync fork" 버튼이나 `gh auth refresh -s workflow`를 요청합니다.
@@ -142,7 +146,9 @@ docs: update installation guide
    python .github/pr_validation.py mods/chrome-acrylic-titlebar.wh.cpp kentakang 11825619
    ```
 
-   오류는 0개여야 합니다. 검토 항목 `noUndecoratedSymbols` 하나는 의도한 것입니다(Chrome PDB가 약 5.8 GB라 전체 심볼을 언데코레이트하면 매우 느림).
+   오류는 0개여야 합니다. 검토 항목 두 개는 의도한 것입니다.
+   - `noUndecoratedSymbols`: 로컬에 Chrome PDB가 있을 때, 약 5.8 GB의 전체 심볼을 언데코레이트하면 매우 느립니다.
+   - `onlineCacheUrl`: 작성자가 운영하는 심볼 캐시를 씁니다("심볼 캐시"). 상류 PR 본문에 `brave-acrylic`과 같은 구조라고 적고, `MOD_ONLINE_CACHE_URL_TARGETS`에 `'chrome-acrylic-titlebar': {'chrome.dll'}`을 넣어 달라고 요청합니다.
 
 2. **컴파일:** Windhawk 앱이 쓰는 것과 같은 옵션으로, Windhawk에 들어 있는 clang으로 빌드합니다. 경고 없이 끝나야 합니다.
 
@@ -174,12 +180,27 @@ Chrome은 창에 Mica 배경을 지정하지만 탭 줄과 주소창 줄을 불�
 
 심볼은 `chrome.dll`이 로드될 때 작업 스레드에서 찾고 최대 4초 기다립니다. 그보다 오래 걸리면 Chrome은 효과 없이 시작하고, 찾은 주소는 Windhawk가 캐시해 다음 실행부터 적용됩니다.
 
+## 심볼 캐시
+
+모드는 Chrome PDB를 받지 않습니다. Windhawk가 로컬 캐시 다음으로 `onlineCacheUrl`(`kSymbolCacheUrl`)의 `<namespace>/pdb_<PDB ID>.txt`를 받아 주소를 얻습니다. `symbolServer`는 빈 문자열이라 Symbols 폴더에 이미 있는 PDB만 씁니다. 받은 주소는 모두 `chrome.dll`의 실행 가능한 섹션 안에 있어야 하고, 하나라도 아니면 Chrome을 건드리지 않습니다. 설계와 확인한 사실은 `docs/symbol-cache-design.md`에 있습니다.
+
+- **생성:** `.github/workflows/symbol-cache.yml`이 30분마다 versionhistory에서 Stable·Beta의 배포 중인 빌드를 찾아, Omaha 설치 파일의 `chrome.dll`과 Chromium 심볼 서버의 PDB로 캐시 파일을 만들고 `symbol-cache` 브랜치에 커밋합니다. 도구는 `tools/symbol-cache/`에 있고 표준 라이브러리만 씁니다.
+- **올리지 않는 경우:** 한 심볼이 여러 주소에 있거나, 실행 코드 밖에 있거나, 다른 공개 심볼과 주소를 공유(ICF)하면 그 빌드의 파일을 만들지 않고 워크플로를 실패시킵니다. 필수 심볼이 없으면 파일은 만들고 실패로 표시합니다. 실패 알림이 오면 그 Chrome 빌드에 맞춰 모드를 고칠지 판단합니다.
+- **지원하지 못하는 빌드:** Omaha가 주지 않는 코호트 전용 Stable 빌드, Extended Stable, Dev, Canary. 생성기는 Omaha가 주지 않는 빌드를 로그에만 남깁니다.
+- **namespace:** 캐시 파일은 모드가 요청하는 심볼 목록과 정확히 맞아야 합니다. 그래서 `chromeDllHooks`의 심볼을 추가·삭제·변경하면 다음을 같은 커밋에서 합니다.
+  1. `tools/symbol-cache/config.json`의 `namespaces` 끝에 새 namespace(`s2`…)를 넣고, 새 심볼 목록 해시와 필수 심볼을 적습니다.
+  2. 직전 namespace에는 그 목록을 쓰는 마지막 배포 태그를 `modRef`로 적어, 아직 업데이트하지 않은 사용자의 파일도 계속 만들어지게 합니다. 오래된 namespace는 지원을 끝낼 때 지웁니다.
+  3. 모드의 `kSymbolCacheUrl` 끝을 새 namespace로 바꿉니다.
+
+  단위 테스트가 모드의 URL과 심볼 목록이 마지막 namespace와 맞는지 확인합니다. 해시는 `tools/symbol-cache/build_cache.py`의 `symbols_sha256`으로 계산합니다.
+- **배포 전 확인:** 새 namespace를 쓰는 모드는 워크플로가 그 namespace의 현재 Stable·Beta 파일을 올린 뒤에만 배포합니다. 그 전에 배포하면 사용자에게 효과가 나타나지 않습니다.
+
 ## Chrome 후킹 원칙
 
 이 모드는 `chrome.dll` 내부 함수를 PDB 심볼로 찾아 후킹합니다. 새 후킹을 넣거나 Chrome 새 버전에 맞출 때 다음을 지킵니다.
 
-- **이름 확인:** 데코레이트된 이름이 설치된 `chrome.dll`의 PDB 공개 심볼에 정확히 있는지 확인합니다. PDB는 Google 심볼 서버(`chromium-browser-symsrv.commondatastorage.googleapis.com`)에서 받을 수 있습니다.
-- **ICF 확인:** 같은 주소를 공유하는 다른 심볼이 없는지 확인합니다. 본문이 합쳐진 함수를 후킹하면 무관한 코드까지 바뀝니다.
+- **이름 확인:** 데코레이트된 이름이 설치된 `chrome.dll`의 PDB 공개 심볼에 정확히 있는지 확인합니다. PDB는 Google 심볼 서버(`chromium-browser-symsrv.commondatastorage.googleapis.com`)에서 받을 수 있고, `tools/symbol-cache/pdb_publics.py`로 주소·섹션·같은 주소의 다른 심볼을 볼 수 있습니다.
+- **ICF 확인:** 같은 주소를 공유하는 다른 심볼이 없는지 확인합니다. 본문이 합쳐진 함수를 후킹하면 무관한 코드까지 바뀝니다. 심볼 캐시 워크플로가 새 빌드마다 이것을 다시 확인합니다.
 - **실제로 불리는지 확인:** 작은 함수는 호출 측에 인라인되거나 가상 호출이 없어져서 후킹해도 효과가 없을 수 있습니다. 호출 지점을 디스어셈블해서 실제 `call`(또는 CFG 간접 호출)로 남아 있는지 봅니다.
 - **안정적인 이름:** 익명 네임스페이스(`?A0x...`)나 빌드 해시 접미사(`.llvm.…`, `.e7aaf…`)가 붙은 심볼은 Chrome 업데이트마다 바뀌므로 쓰지 않습니다.
 - **ABI 확인:** 값으로 객체를 돌려주는 멤버 함수는 숨은 반환 포인터가 `this` 다음 인자로 들어갑니다. 호출 지점의 레지스터 배치를 보고 후킹 함수 형태를 맞춥니다.
