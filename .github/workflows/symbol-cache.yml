@@ -107,7 +107,8 @@ jobs:
             echo "No changes"
             exit 0
           fi
-          versions=$(git diff --cached --name-only -- '*/pdb_*.txt' | xargs -r -n1 head -c 200 | grep -o 'chrome-[0-9.]*' | sort -uV | tr '\n' ' ')
+          # Only index.json may have changed, so an empty list is fine.
+          versions=$(git diff --cached --name-only -- '*/pdb_*.txt' | xargs -r -n1 head -c 200 | { grep -o 'chrome-[0-9.]*' || true; } | sort -uV | tr '\n' ' ')
           git config user.name 'github-actions[bot]'
           git config user.email '41898299+github-actions[bot]@users.noreply.github.com'
           git commit -q -m "Update symbol cache: ${versions:-index}" -m "Source: ${GITHUB_REPOSITORY}@${GITHUB_SHA}"
