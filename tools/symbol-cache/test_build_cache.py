@@ -197,6 +197,21 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('add a new namespace', log)
 
+    def test_build_not_offered_is_skipped(self):
+        network = FakeNetwork()
+
+        def not_offered(ap, version):
+            raise build_cache.NotOffered('Omaha does not offer this build')
+
+        with mock.patch.object(network, 'find_installer', not_offered):
+            code, log = self.run_main(network)
+            self.assertEqual(code, 0, log)
+            self.assertIn('skipped', log)
+            # Asking for that build explicitly is a failure.
+            code, _ = self.run_main(network, '--channel', 'stable',
+                                    '--version', VERSION)
+            self.assertEqual(code, 1)
+
     def test_rejects_bad_version(self):
         code, log = self.run_main(FakeNetwork(), '--channel', 'stable',
                                   '--version', '1.0.0.1"/><x')
@@ -220,11 +235,13 @@ class BuildTest(unittest.TestCase):
 class HelpersTest(unittest.TestCase):
 
     def test_parse_serving_versions(self):
-        data = {'releases': [{'version': '158.0.8127.89'},
-                             {'version': '158.0.8127.37'},
-                             {'version': '158.0.8127.89'}]}
+        data = {'releases': [{'version': '158.0.8127.89', 'fraction': 1},
+                             {'version': '158.0.8127.37', 'fraction': 0.495},
+                             {'version': '157.0.8103.81', 'fraction': 0},
+                             {'version': '158.0.8127.89', 'fraction': 1},
+                             {'version': '159.0.8154.33'}]}
         self.assertEqual(parse_serving_versions(data),
-                         ['158.0.8127.89', '158.0.8127.37'])
+                         ['158.0.8127.89', '158.0.8127.37', '159.0.8154.33'])
         self.assertEqual(parse_serving_versions({}), [])
         self.assertEqual(
             parse_serving_versions({'releases': [{'version': '1.2.3"/>'}]}),
@@ -241,7 +258,10 @@ class HelpersTest(unittest.TestCase):
     def test_parse_omaha_noupdate(self):
         body = (b'<response><app status="ok"><updatecheck status="noupdate"/>'
                 b'</app></response>')
-        with self.assertRaisesRegex(BuildError, 'noupdate'):
+        with self.assertRaises(build_cache.NotOffered):
+            parse_omaha_response(body)
+        body = body.replace(b'noupdate', b'error-internal')
+        with self.assertRaisesRegex(BuildError, 'error-internal'):
             parse_omaha_response(body)
 
     def test_copy_gunzip(self):

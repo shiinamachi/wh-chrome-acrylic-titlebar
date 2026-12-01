@@ -59,6 +59,11 @@ class BuildError(Exception):
     pass
 
 
+class NotOffered(BuildError):
+    """Omaha doesn't hand out this build. Version History also lists builds
+    served only to some update cohorts, which a plain request can't get."""
+
+
 # Network
 
 
@@ -79,10 +84,13 @@ def serving_versions(channel: str) -> list[str]:
 
 
 def parse_serving_versions(data: dict) -> list[str]:
+    """Versions with a non-zero rollout fraction, in the listed order."""
     versions = []
     for release in data.get('releases', []):
         version = release.get('version')
         if not version or not VERSION_PATTERN.fullmatch(version):
+            continue
+        if release.get('fraction', 1) <= 0:
             continue
         if version not in versions:
             versions.append(version)
@@ -112,6 +120,8 @@ def parse_omaha_response(body: bytes) -> Installer:
     check = root.find('./app/updatecheck')
     if check is None or check.get('status') != 'ok':
         status = None if check is None else check.get('status')
+        if status == 'noupdate':
+            raise NotOffered('Omaha does not offer this build')
         raise BuildError(f'Omaha has no update (status {status})')
     codebases = [u.get('codebase', '') for u in check.findall('./urls/url')]
     https = [c for c in codebases if c.startswith('https://dl.google.com/')]
@@ -414,6 +424,12 @@ def main(argv: list[str] | None = None) -> int:
                                 names, args.namespace, required, args.out,
                                 index, Path(work), args.symbol_store,
                                 f'gen-{commit}', log)
+            except NotOffered as e:
+                # Expected for cohort-only builds; only an explicit
+                # request for the build counts as a failure.
+                log(f'{target.channel} {target.version}: skipped: {e}')
+                if args.version:
+                    ok = False
             except (BuildError, sevenzip.SevenZipError, PdbError, OSError,
                     ElementTree.ParseError, ValueError) as e:
                 log(f'{target.channel} {target.version}: failed: {e}')
