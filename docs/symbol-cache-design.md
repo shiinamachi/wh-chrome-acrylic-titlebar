@@ -85,11 +85,11 @@ Windhawk (사용자 PC)
 캐시 파일은 모드가 요청하는 심볼 목록과 정확히 맞아야 합니다. 빠진 심볼이 있으면 엔진이 PDB 단계로 넘어가는데, PDB를 받지 않으므로 사실상 실패합니다. 그래서 **심볼 목록 버전**을 namespace(`s1`, `s2`…)로 둡니다.
 
 - 모드 소스에 `kSymbolCacheUrl = L"…/symbol-cache/s1"`처럼 namespace를 넣습니다.
-- `main`의 `tools/symbol-cache/namespaces.json`에 namespace별 심볼 목록 출처(그 namespace를 쓰는 모드 소스의 git ref)를 적습니다.
-- 심볼을 추가·삭제·변경하는 커밋은 namespace도 올립니다. CI는 모드 소스의 심볼 목록 해시와 현재 namespace에 기록된 해시를 비교해서, 다르면 실패합니다.
-- 워크플로는 최근 두 namespace를 함께 생성합니다. 모드를 아직 업데이트하지 않은 사용자를 위해서입니다.
+- `tools/symbol-cache/config.json`의 `namespaces`에 namespace별 심볼 목록 해시(SHA-256)와 필수 심볼을 적습니다.
+- 심볼을 추가·삭제·변경하는 커밋은 namespace도 올립니다. `build_cache.py`는 모드 소스의 심볼 목록 해시가 지정한 namespace의 해시와 다르면 실패합니다.
+- 워크플로는 최근 두 namespace를 함께 생성합니다. 이전 namespace는 그 namespace를 쓰는 모드 소스(배포 태그)로 생성합니다. 모드를 아직 업데이트하지 않은 사용자를 위해서입니다.
 
-심볼 목록은 상류 공식 캐시와 같은 `extract_mod_symbols.py`로 뽑는 것을 우선 검토합니다. 이 파일에서 제대로 동작하지 않으면 `chromeDllHooks` 블록의 `{L"?…"}` 문자열을 읽습니다.
+심볼 목록은 `tools/symbol-cache/mod_symbols.py`가 `chromeDllHooks` 표의 `{L"?…"}` 문자열을 읽어서 만듭니다(주석 제외). 상류 `extract_mod_symbols.py`는 쓰지 않습니다. 의존성을 줄이고, 모드가 실제로 넘기는 표만 보기 위해서입니다.
 
 ### 캐시 파일 예
 
@@ -102,7 +102,7 @@ Windhawk (사용자 PC)
 하나라도 실패하면 그 빌드의 파일을 만들지 않고 워크플로를 실패시킵니다. 실패 알림은 GitHub 기본 메일로 받습니다. 파일이 없으면 그 빌드에서는 모드가 동작하지 않으므로, 실패는 빨리 고쳐야 할 장애로 다룹니다.
 
 1. 설치 파일 sha256이 Omaha 응답과 같다.
-2. `chrome.dll`의 파일 버전이 대상 버전과 같다.
+2. Omaha가 준 버전이 요청한 버전과 같고, 설치 파일 안에 `Chrome-bin/<버전>/chrome.dll`이 있으며, 7z에 기록된 CRC와 맞다.
 3. PDB의 GUID·age가 `chrome.dll`의 CodeView와 같다.
 4. 각 심볼에 대해:
    - 같은 이름의 공개 심볼이 정확히 하나 있다.
@@ -156,13 +156,18 @@ Windhawk (사용자 PC)
 
 ## 확인할 것
 
-1. `_chrome_installer_uncompressed.exe` 안의 구조와 `chrome.dll` 추출 방법(이전의 `chrome.7z` → `Chrome-bin/<버전>/chrome.dll` 구조인지).
+1. ~~`_chrome_installer_uncompressed.exe` 안의 구조와 `chrome.dll` 추출 방법.~~ 확인함(2026-12-01, `tools/symbol-cache/sevenzip.py`).
+   - 실행 파일 약 20 KB 지점부터 7z 아카이브가 그대로 들어 있습니다(158.0.8127.37은 오프셋 20360). 헤더는 LZMA로 압축돼 있습니다.
+   - `Chrome-bin/<버전>/chrome.dll`은 **압축 없이(Copy)** 저장돼 있습니다. 파일 264개 폴더 중 262개가 Copy이고, 나머지 2개는 BCJ2라 표준 라이브러리로 풀 수 없지만 `chrome.dll`과는 무관합니다.
+   - 표준 라이브러리만으로 꺼낸 `chrome.dll`이 설치된 파일과 바이트 단위로 같았습니다.
+   - `build_cache.py` 전체 실행(설치 파일 다운로드, 추출, 이 PC의 PDB로 심볼 찾기)은 1분 30초, 최대 메모리 2.2 GB였고, 생성된 파일의 주소 17개가 Windhawk가 찾은 값과 같았습니다.
+   - PDB 다운로드는 `Accept-Encoding: gzip`이면 gzip으로 오는 것만 확인했습니다(앞 4 MB). `Content-Length`는 오지 않습니다. 전체 다운로드는 CI에서 처음 확인합니다.
 2. ~~표준 라이브러리만 쓰는 Python PDB(MSF) 리더가 5.8 GB PDB에서 걸리는 시간과 메모리.~~ 확인함(2026-12-01, `tools/symbol-cache/pdb_publics.py`).
    - Chrome 158.0.8127.37 PDB에서 6.6초, 최대 메모리 2.1 GB(심볼 레코드 스트림을 한 번에 읽음).
    - 17개 주소가 Windhawk가 저장한 로컬 캐시 값(`HKLM\SOFTWARE\Windhawk\Engine\ModsWritable\<mod>\SymbolCache`)과 모두 같았습니다. 모두 `.text`에 있고 ICF 별칭은 없었습니다.
    - 이 PDB는 PDB 정보 스트림의 age가 2, DBI age가 1입니다. `chrome.dll`의 CodeView age와 심볼 서버 ID는 **DBI age**(1)와 맞으므로, ID 비교에는 DBI age를 씁니다.
 3. 404 응답을 `raw.githubusercontent.com`이 얼마나 캐시하는지(배포 직후 지연에 영향).
-4. `extract_mod_symbols.py`가 이 모드 파일에서 17개 심볼을 그대로 뽑는지.
+4. ~~`extract_mod_symbols.py`가 이 모드 파일에서 17개 심볼을 그대로 뽑는지.~~ 쓰지 않기로 함("namespace" 참고).
 
 ## 구현 순서
 
