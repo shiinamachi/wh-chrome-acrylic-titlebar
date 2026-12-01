@@ -169,9 +169,7 @@ Windhawk (사용자 PC)
 ## 결정할 것
 
 1. **Extended Stable:** 폴백이 없으므로 캐시를 만들지 못하면 Extended 사용자는 쓸 수 없습니다. 얻는 방법을 찾을 때까지는 README에 지원하지 않는다고 적습니다.
-2. **코호트 전용 Stable 빌드(.38·.88 등):** 지금 구조로는 이 빌드 사용자에게 캐시가 없어서 모드가 동작하지 않습니다. 실제 사용자 비율은 알 수 없습니다(versionhistory의 비율은 묶음 안의 비율). 선택지는 두 가지입니다.
-   - 받아들이고 README에 적는다.
-   - 심볼 서버의 최근 `chrome.dll` 바이너리를 훑어서, x64이고 캐시가 없는 빌드를 모두 만든다. Canary·Dev까지 덮을 수 있지만, 바이너리를 하루 수 GB 받아야 하고 대상 빌드마다 PDB 1.1 GB를 받습니다.
+2. ~~**코호트 전용 Stable 빌드(.38·.88 등)**~~ 결정 (2026-12-01): **받아들이고 README에 적습니다.** 이 빌드 사용자에게는 모드가 동작하지 않습니다. 실제 사용자 비율은 알 수 없습니다(versionhistory의 비율은 묶음 안의 비율). 검토했던 대안은 심볼 서버의 최근 `chrome.dll` 바이너리를 훑어서 x64 빌드를 모두 만드는 것입니다. Canary·Dev까지 덮을 수 있지만, 바이너리를 하루 수 GB 받아야 하고 대상 빌드마다 PDB 1.1 GB를 받습니다.
 
 ## 확인할 것
 
@@ -193,10 +191,11 @@ Windhawk (사용자 PC)
 
 각 단계는 따로 커밋합니다.
 
-1. `tools/symbol-cache/pdb_publics.py`: PDB 리더 + 이 PC의 PDB로 결과 검증
-2. `tools/symbol-cache/build_cache.py`: 버전 조회, Omaha, 추출, 검증, 파일 쓰기(로컬에서 한 버전으로 시험)
-3. `.github/workflows/symbol-cache.yml` + `symbol-cache` 브랜치 생성, 현재 Stable·Beta 파일 생성
-4. 모드: `onlineCacheUrl`, Google 다운로드 제거, 설정, 주소 검증
+1. (완료) `tools/symbol-cache/pdb_publics.py`: PDB 리더 + 이 PC의 PDB로 결과 검증
+2. (완료) `tools/symbol-cache/build_cache.py`: 버전 조회, Omaha, 추출, 검증, 파일 쓰기(로컬에서 한 버전으로 시험)
+3. (완료) `.github/workflows/symbol-cache.yml` + `symbol-cache` 브랜치 생성, 현재 Stable·Beta 파일 생성
+4. (완료) 모드: `onlineCacheUrl`, Google 다운로드 제거, 설정(`symbolCache`), 주소 검증, README·안내문·설정 설명
+   - 상류 검사 오류 0개(검증용 사본의 버전만 1.1.0으로 바꿔서), 검토 항목은 `onlineCacheUrl`과 `noUndecoratedSymbols`. Windhawk clang 컴파일은 경고 없음.
    - 3단계의 워크플로가 돌고 현재 Stable·Beta 파일이 올라간 뒤에만 배포합니다. 그 전에 배포하면 PDB가 없는 사용자는 모드를 전혀 쓸 수 없습니다.
-5. README·안내문·설정 설명, `AGENTS.md`의 구현 개요와 릴리즈 절차(namespace 확인) 갱신
-6. 실제 Chrome 확인: PDB 폴더를 치운 상태에서 캐시만으로 효과가 적용되는지 확인
+5. (완료) `AGENTS.md`의 저장소 구성, "심볼 캐시", 검증, 릴리즈 절차 갱신
+6. 실제 Chrome 확인: Windhawk의 로컬 캐시 값과 PDB 폴더를 치운 상태에서 캐시만으로 효과가 적용되는지 확인
