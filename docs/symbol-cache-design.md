@@ -80,7 +80,7 @@ Windhawk (사용자 PC)
 
 ### 워크플로
 
-- `.github/workflows/symbol-cache.yml`: 매시 17분·47분 예약 실행과 수동 실행(`channel`, `version` 입력으로 특정 빌드만 다시 만들기).
+- `.github/workflows/symbol-cache.yml`: 매시 11분·41분 예약 실행과 수동 실행(`channel`, `version` 입력으로 특정 빌드만 다시 만들기).
   - `build` job(`contents: read`): `main`과 `symbol-cache`를 체크아웃하고, `config.json`의 namespace마다 `build_cache.py`를 돌립니다. 결과 폴더는 항상 아티팩트로 올립니다. 빌드 하나가 실패해도 다른 빌드의 파일은 올라가도록 이 단계는 `continue-on-error`이고, 성공 여부는 job 출력으로 넘깁니다.
   - `publish` job(`contents: write`): 아티팩트를 `symbol-cache` 브랜치에 복사해, 바뀐 것이 있으면 `github-actions[bot]`으로 커밋·push합니다. 빌드에 문제가 있었으면 마지막에 실패해서 알림이 오게 합니다.
   - `concurrency`로 한 번에 하나만 돌게 합니다.
