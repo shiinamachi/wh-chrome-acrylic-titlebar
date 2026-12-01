@@ -2,12 +2,15 @@
 
 상태: 초안 (2026-12-01). 구현 전이며, "확인한 사실"은 이 날짜에 직접 확인했습니다.
 
+결정 (2026-12-01): **모드는 Google 심볼 서버에서 PDB를 받지 않습니다.** 주소는 자체 캐시에서만 받고, 폴백은 두지 않습니다.
+
 ## 배경과 목표
 
 지금은 Chrome 버전마다 Windhawk가 `chrome.dll.pdb`를 받습니다. 다운로드는 약 1.1 GB, 디스크는 약 5.4~6 GB입니다. 모드에 필요한 것은 심볼 17개의 주소뿐입니다.
 
-- **목표:** Chrome Stable·Beta 사용자가 PDB 대신 몇 KB짜리 캐시 파일만 받게 합니다. 처음 실행할 때부터 4초 대기 시간 안에 효과를 적용합니다.
-- **비목표:** Dev·Canary 지원(이 채널들은 지금처럼 PDB로 처리), PDB 없이 주소 찾기(패턴 검색), 상류 공식 캐시 대체.
+- **목표:** 어떤 사용자도 PDB를 받지 않게 합니다. Chrome Stable·Beta 사용자는 몇 KB짜리 캐시 파일만 받고, 처음 실행할 때부터 4초 대기 시간 안에 효과가 적용됩니다.
+- **비목표:** Dev·Canary 지원, PDB 없이 주소 찾기(패턴 검색), 상류 공식 캐시 대체.
+- **대가:** 캐시가 없는 빌드(Dev·Canary, 아직 방법이 없는 Extended Stable, 배포 직후 파일이 올라가기 전의 새 버전)에서는 모드가 동작하지 않습니다. Chrome은 원래대로 동작합니다.
 
 ## 확인한 사실
 
@@ -27,6 +30,7 @@
   - 심볼 문자열은 `SYMBOL_HOOK`에 적은 문자열과 그대로 비교합니다. 그래서 데코레이트된 이름(`noUndecoratedSymbols = TRUE`)도 그대로 쓸 수 있습니다.
 - 엔진의 캐시 검증은 "오프셋 < 이미지 크기" 하나뿐입니다. 그 밖의 신뢰는 캐시 운영자 몫입니다.
 - 온라인 캐시 서버에 연결하지 못하면, 세션이 시작되고 30초 동안 5초 간격으로 다시 시도합니다. 404는 바로 "없음"으로 처리합니다.
+- **PDB 단계:** `symbolServer = L""`이면 검색 경로가 `srv*<Symbols 폴더>*`가 되어(`symbol_enum.cpp`의 `GetSymbolsSearchPath`) 상위 서버 없이 로컬 Symbols 폴더만 봅니다. `NULL`이면 Microsoft 심볼 서버를 씁니다. 지금 모드의 "Download symbols from Google" 끔 상태가 이 경로입니다.
 - **실패 억제:** 온라인 캐시와 PDB가 모두 실패하면 실패 기록을 남깁니다. 그 뒤 프로세스 시작 시 로드에서는 **4시간**, 모드를 다시 켠 경우에는 1분 동안 재시도하지 않습니다(로깅을 켜면 억제하지 않음).
 
 ### Chrome 빌드와 심볼 얻기
@@ -50,7 +54,7 @@
 ## 구성
 
 ```
-GitHub Actions (main 브랜치, 매시간 cron + 수동 실행)
+GitHub Actions (main 브랜치, 30분마다 cron + 수동 실행)
   1. versionhistory에서 Stable·Beta의 배포 중인 버전 목록을 받는다
   2. symbol-cache 브랜치의 index.json에 이미 있는 버전은 건너뛴다
   3. 새 버전마다:
@@ -64,7 +68,8 @@ GitHub Actions (main 브랜치, 매시간 cron + 수동 실행)
 
 Windhawk (사용자 PC)
   로컬 캐시 → https://raw.githubusercontent.com/shiinamachi/wh-chrome-acrylic-titlebar/symbol-cache/<namespace>/pdb_<ID>.txt
-            → (폴백이 켜져 있으면) Google 심볼 서버에서 PDB
+            → 로컬 Symbols 폴더에 이미 있는 PDB (다운로드 없음)
+            → 모두 없으면 효과 없이 동작
 ```
 
 ### 호스팅
@@ -77,7 +82,7 @@ Windhawk (사용자 PC)
 
 ### namespace
 
-캐시 파일은 모드가 요청하는 심볼 목록과 정확히 맞아야 합니다. 빠진 심볼이 있으면 PDB로 넘어갑니다. 그래서 **심볼 목록 버전**을 namespace(`s1`, `s2`…)로 둡니다.
+캐시 파일은 모드가 요청하는 심볼 목록과 정확히 맞아야 합니다. 빠진 심볼이 있으면 엔진이 PDB 단계로 넘어가는데, PDB를 받지 않으므로 사실상 실패합니다. 그래서 **심볼 목록 버전**을 namespace(`s1`, `s2`…)로 둡니다.
 
 - 모드 소스에 `kSymbolCacheUrl = L"…/symbol-cache/s1"`처럼 namespace를 넣습니다.
 - `main`의 `tools/symbol-cache/namespaces.json`에 namespace별 심볼 목록 출처(그 namespace를 쓰는 모드 소스의 git ref)를 적습니다.
@@ -94,7 +99,7 @@ Windhawk (사용자 PC)
 
 ### 검증 (CI)
 
-하나라도 실패하면 그 빌드의 파일을 만들지 않고 워크플로를 실패시킵니다. 실패 알림은 GitHub 기본 메일로 받습니다. 파일이 없으면 사용자는 지금과 같은 PDB 경로로 갑니다.
+하나라도 실패하면 그 빌드의 파일을 만들지 않고 워크플로를 실패시킵니다. 실패 알림은 GitHub 기본 메일로 받습니다. 파일이 없으면 그 빌드에서는 모드가 동작하지 않으므로, 실패는 빨리 고쳐야 할 장애로 다룹니다.
 
 1. 설치 파일 sha256이 Omaha 응답과 같다.
 2. `chrome.dll`의 파일 버전이 대상 버전과 같다.
@@ -107,12 +112,18 @@ Windhawk (사용자 PC)
 
 ### 모드 변경
 
-- `options.onlineCacheUrl`에 캐시 URL을 넣습니다. `noUndecoratedSymbols = TRUE`는 그대로 둡니다.
+- `options.onlineCacheUrl`에 캐시 URL을 넣습니다.
+- `options.symbolServer = L""`로 고정합니다. 이미 받아 둔 PDB만 쓰고 새로 받지 않습니다. `kChromeSymbolServer` 상수는 지웁니다. `noUndecoratedSymbols = TRUE`는 로컬 PDB를 읽을 때를 위해 그대로 둡니다.
 - 설정:
-  - 새 설정 `symbolCache` ("Use the online symbol cache", 기본 켜짐). 끄면 `onlineCacheUrl = L""`.
-  - 기존 `downloadSymbols`는 ID를 유지해 사용자 선택을 보존하고, 이름을 "Download full symbols from Google if needed"처럼 바꿉니다. 기본값은 아래 "결정할 것" 참고.
+  - `downloadSymbols`("Download symbols from Google")와 `g_downloadSymbols`를 지웁니다. Windhawk는 남아 있는 옛 설정 값을 무시합니다.
+  - 새 설정 `symbolCache`("Use the online symbol cache", 기본 켜짐)를 둡니다. GitHub에 요청을 보내고 싶지 않은 사용자를 위한 것입니다. 끄면 `onlineCacheUrl = L""`이고, 이미 찾아 둔 주소(로컬 캐시)나 이미 있는 PDB로만 동작합니다.
+- 작업 스레드와 4초 대기는 PDB를 오래 받는 동안 Chrome 시작을 막지 않으려고 넣은 장치입니다. 캐시 조회도 네트워크를 쓰고 로컬 PDB 읽기도 느릴 수 있으므로 이번에는 그대로 두고, 구현 후 실제 소요 시간을 보고 다시 판단합니다.
 - **주소 검증:** 이 모드의 `SYMBOL_HOOK`은 주소만 받고(`hookFunction = nullptr`) 후킹은 모드가 직접 합니다. 그래서 후킹하기 전에 각 주소가 `chrome.dll`의 실행 가능한 섹션 안에 있는지 확인하고, 아니면 Chrome을 건드리지 않습니다. 엔진의 범위 검사보다 좁게 막는 장치입니다.
-- README·설정 설명: 작성자가 운영하는 캐시라는 점, GitHub가 IP와 Chrome 빌드 ID를 본다는 점, 첫 실행부터 효과가 적용된다는 점, 캐시가 없을 때의 동작을 씁니다.
+- README·설정 설명:
+  - 작성자가 운영하는 캐시라는 점, GitHub가 IP와 Chrome 빌드 ID를 본다는 점(Google 심볼 서버에는 더 이상 요청하지 않음)
+  - 첫 실행부터 효과가 적용된다는 점, 지원하는 채널(Stable·Beta)
+  - Chrome 업데이트 직후 효과가 잠시 빠질 수 있다는 점과 다시 시도하는 방법
+  - "Getting started"의 다운로드 대기·재시작 절차와 "6 GB" 안내를 지우고, 예전 버전이 받아 둔 `chrome.dll.pdb` 폴더는 지워도 된다고 안내
 
 ### 상류 배포
 
@@ -130,20 +141,18 @@ Windhawk (사용자 PC)
 ## 운영 비용
 
 - 새 빌드 하나에 설치 파일 536 MB와 PDB 1.09 GB를 받고, 디스크는 약 7 GB를 씁니다. `ubuntu-24.04` 러너의 여유 공간(약 14 GB)에 들어갑니다(실측 필요).
-- Stable·Beta는 보통 각각 주 1회 안팎이라, 무거운 실행은 주 몇 번입니다. 매시간 cron은 versionhistory 조회만 하고 끝납니다.
+- Stable·Beta는 보통 각각 주 1회 안팎이라, 무거운 실행은 주 몇 번입니다. 30분 주기 cron은 새 버전이 없으면 versionhistory 조회만 하고 끝납니다.
 - 공개 저장소라 Actions 비용은 없습니다.
 
 ## 지연과 실패 억제
 
-새 Chrome 버전이 배포되고 워크플로가 파일을 올리기까지 최대 약 1시간이 걸립니다. 그 사이에 새 버전으로 Chrome을 시작한 사용자는 이렇게 됩니다.
+새 Chrome 버전이 versionhistory에 나타난 뒤 파일이 올라가기까지는 30분 주기 확인과 생성 시간(다운로드 약 1.6 GB와 PDB 처리)을 합쳐 1시간 안팎이 걸릴 것으로 봅니다(실측 필요). Chrome은 업데이트를 내려받은 뒤 다시 시작할 때 새 버전으로 바뀌므로, 대부분은 그 전에 파일이 준비됩니다.
 
-- 폴백이 켜져 있으면 지금처럼 PDB를 받습니다.
-- 폴백이 꺼져 있으면 효과 없이 시작하고, 엔진의 실패 억제 때문에 **최대 4시간** 다시 시도하지 않습니다. README에는 "Windhawk에서 모드를 껐다 켜면 1분 뒤 다시 시도한다"고 안내합니다.
+그 사이에 새 버전으로 시작한 사용자는 효과 없이 Chrome을 쓰게 됩니다. 엔진의 실패 억제 때문에 **최대 4시간** 다시 시도하지 않습니다. README에는 "Windhawk에서 모드를 껐다 켜면 1분 뒤 다시 시도한다"고 안내합니다.
 
 ## 결정할 것
 
-1. **Google 폴백 기본값:** 꺼짐(용량 문제 해결 우선, `brave-acrylic`과 같음, Dev·Canary 사용자는 직접 켬) 또는 켜짐(지금 동작 유지, 새 버전 직후 일부 사용자는 PDB를 받음). 추천은 꺼짐입니다.
-2. **Extended Stable 지원 여부:** 얻는 방법을 찾기 전에는 Stable·Beta만 지원하고, Extended는 폴백으로 처리합니다.
+1. **Extended Stable:** 폴백이 없으므로 캐시를 만들지 못하면 Extended 사용자는 쓸 수 없습니다. 얻는 방법을 찾을 때까지는 README에 지원하지 않는다고 적습니다.
 
 ## 확인할 것
 
@@ -162,6 +171,7 @@ Windhawk (사용자 PC)
 1. `tools/symbol-cache/pdb_publics.py`: PDB 리더 + 이 PC의 PDB로 결과 검증
 2. `tools/symbol-cache/build_cache.py`: 버전 조회, Omaha, 추출, 검증, 파일 쓰기(로컬에서 한 버전으로 시험)
 3. `.github/workflows/symbol-cache.yml` + `symbol-cache` 브랜치 생성, 현재 Stable·Beta 파일 생성
-4. 모드: `onlineCacheUrl`, 설정, 주소 검증
+4. 모드: `onlineCacheUrl`, Google 다운로드 제거, 설정, 주소 검증
+   - 3단계의 워크플로가 돌고 현재 Stable·Beta 파일이 올라간 뒤에만 배포합니다. 그 전에 배포하면 PDB가 없는 사용자는 모드를 전혀 쓸 수 없습니다.
 5. README·안내문·설정 설명, `AGENTS.md`의 구현 개요와 릴리즈 절차(namespace 확인) 갱신
 6. 실제 Chrome 확인: PDB 폴더를 치운 상태에서 캐시만으로 효과가 적용되는지 확인
