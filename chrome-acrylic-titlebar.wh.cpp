@@ -2,7 +2,7 @@
 // @id              chrome-acrylic-titlebar
 // @name            Chrome Acrylic Titlebar
 // @description     Show the Windows Acrylic backdrop behind Chrome's tab strip and toolbar
-// @version         1.0.0
+// @version         1.1.0
 // @author          shiinamachi
 // @github          https://github.com/kentakang
 // @homepage        https://github.com/shiinamachi
