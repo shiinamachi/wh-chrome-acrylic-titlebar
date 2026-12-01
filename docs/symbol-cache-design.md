@@ -157,10 +157,10 @@ Windhawk (사용자 PC)
 ## 확인할 것
 
 1. `_chrome_installer_uncompressed.exe` 안의 구조와 `chrome.dll` 추출 방법(이전의 `chrome.7z` → `Chrome-bin/<버전>/chrome.dll` 구조인지).
-2. 표준 라이브러리만 쓰는 Python PDB(MSF) 리더가 5.8 GB PDB에서 걸리는 시간과 메모리.
-   - 필요한 스트림만 읽습니다: PDB 정보, DBI, 섹션 헤더, 심볼 레코드.
-   - 이 PC의 PDB로 시험합니다(무거운 작업 잠금 사용).
-   - 결과는 Windhawk가 이미 저장한 로컬 캐시 값(`ModsWritable\<mod>\SymbolCache`)과 비교합니다.
+2. ~~표준 라이브러리만 쓰는 Python PDB(MSF) 리더가 5.8 GB PDB에서 걸리는 시간과 메모리.~~ 확인함(2026-12-01, `tools/symbol-cache/pdb_publics.py`).
+   - Chrome 158.0.8127.37 PDB에서 6.6초, 최대 메모리 2.1 GB(심볼 레코드 스트림을 한 번에 읽음).
+   - 17개 주소가 Windhawk가 저장한 로컬 캐시 값(`HKLM\SOFTWARE\Windhawk\Engine\ModsWritable\<mod>\SymbolCache`)과 모두 같았습니다. 모두 `.text`에 있고 ICF 별칭은 없었습니다.
+   - 이 PDB는 PDB 정보 스트림의 age가 2, DBI age가 1입니다. `chrome.dll`의 CodeView age와 심볼 서버 ID는 **DBI age**(1)와 맞으므로, ID 비교에는 DBI age를 씁니다.
 3. 404 응답을 `raw.githubusercontent.com`이 얼마나 캐시하는지(배포 직후 지연에 영향).
 4. `extract_mod_symbols.py`가 이 모드 파일에서 17개 심볼을 그대로 뽑는지.
 
