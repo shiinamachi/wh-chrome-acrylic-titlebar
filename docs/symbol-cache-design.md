@@ -41,10 +41,16 @@
   - `ap="x64-beta-multi-chrome"`: 최신 Beta(159.0.8154.33).
   - 응답에는 `<버전>_chrome_installer_uncompressed.exe`(약 536 MB)의 URL, 크기, `hash_sha256`이 들어 있습니다.
   - **Extended Stable은 아직 방법을 못 찾았습니다.** `ap="x64-extended-multi-chrome"`만 보내면 Stable 158이 오고, `targetversionprefix="156."`을 붙이면 versionhistory에 나온 156.0.8078.108·.114가 아니라 156.0.8078.80이 옵니다.
+  - **업데이트 코호트 전용 빌드도 받을 수 없습니다.** versionhistory의 Stable 목록에는 `fractionGroup`이 다른 두 묶음이 있었습니다(2026-12-01).
+    - 155: 158.0.8127.89 100%
+    - 156: .37 49.5%, .38 24.75%, .88 24.75%, .90 0.5%, 159.0.8154.33 0.5%, 그리고 비율 0인 159.0.8154.34와 157.0.8103.81
+    - `targetversionprefix`로 정확한 버전을 요청해도, 채널(`ap`)을 바꿔도 .38·.88·.90은 `noupdate`였습니다. .37과 159.0.8154.33은 받을 수 있습니다(159.0.8154.33은 Beta 빌드와 같은 PDB ID).
+    - 이런 빌드는 생성기가 건너뛰고 로그에만 남깁니다. 비율 0인 빌드는 아예 보지 않습니다.
 - **PDB:** `https://chromium-browser-symsrv.commondatastorage.googleapis.com/chrome.dll.pdb/<ID>/chrome.dll.pdb`
   - gzip으로 저장돼 있습니다(전송 1.09 GB, 풀면 약 5.8 GB). Range 요청은 받지 않습니다.
   - 158.0.8127.37의 PDB는 Stable 배포(11-24)보다 먼저(11-12) 올라와 있었습니다.
-  - 버킷 목록 조회는 열려 있지만 Canary·Dev·Chromium 빌드가 모두 섞여 있고 버전 정보가 없습니다. 같은 버킷의 `chrome.dll/<timestamp><size>/` 바이너리도 키를 알려면 바이너리가 먼저 필요합니다. 그래서 버전에서 GUID를 알아내려면 설치 파일이 필요합니다.
+  - 버킷 목록 조회는 열려 있지만 Canary·Dev·Chromium 빌드가 모두 섞여 있고 버전 정보가 없습니다. 그래서 버전에서 GUID를 알아내려면 설치 파일이 필요합니다.
+  - 같은 버킷에 `chrome.dll/<PE timestamp 8자리><SizeOfImage>/chrome.dll` 바이너리도 있습니다. 키가 빌드 시각 순이라 최근 것만 목록으로 받을 수 있습니다. 다만 최근 21일 동안 547개(하루 약 26개, 아키텍처·구성별)였고, 버전과 아키텍처는 바이너리(gzip 130~230 MB)를 받아야 알 수 있습니다.
 
 ### 상류 선례
 
@@ -71,6 +77,16 @@ Windhawk (사용자 PC)
             → 로컬 Symbols 폴더에 이미 있는 PDB (다운로드 없음)
             → 모두 없으면 효과 없이 동작
 ```
+
+### 워크플로
+
+- `.github/workflows/symbol-cache.yml`: 매시 17분·47분 예약 실행과 수동 실행(`channel`, `version` 입력으로 특정 빌드만 다시 만들기).
+  - `build` job(`contents: read`): `main`과 `symbol-cache`를 체크아웃하고, `config.json`의 namespace마다 `build_cache.py`를 돌립니다. 결과 폴더는 항상 아티팩트로 올립니다. 빌드 하나가 실패해도 다른 빌드의 파일은 올라가도록 이 단계는 `continue-on-error`이고, 성공 여부는 job 출력으로 넘깁니다.
+  - `publish` job(`contents: write`): 아티팩트를 `symbol-cache` 브랜치에 복사해, 바뀐 것이 있으면 `github-actions[bot]`으로 커밋·push합니다. 빌드에 문제가 있었으면 마지막에 실패해서 알림이 오게 합니다.
+  - `concurrency`로 한 번에 하나만 돌게 합니다.
+- `.github/workflows/symbol-cache-tests.yml`: `tools/symbol-cache/`나 모드 파일이 바뀌면 단위 테스트를 돌리고, 모드의 심볼 목록이 마지막 namespace의 해시와 같은지 확인합니다.
+- 이전 namespace는 `config.json`의 `modRef`(그 namespace를 쓰는 배포 태그)에서 모드 소스를 꺼내 만듭니다. `modRef`가 없으면 `main`의 모드 파일을 씁니다. namespace마다 설치 파일과 PDB를 따로 받으므로, 두 namespace가 함께 있는 동안은 다운로드가 두 배가 됩니다.
+- 공개 저장소의 예약 워크플로는 60일 동안 저장소 활동이 없으면 GitHub가 꺼 버립니다. 봇이 `symbol-cache`에 커밋하는 것이 활동으로 인정되는지는 확인하지 못했습니다. 꺼지면 캐시가 멈추므로, 운영하면서 지켜봐야 합니다.
 
 ### 호스팅
 
@@ -153,6 +169,9 @@ Windhawk (사용자 PC)
 ## 결정할 것
 
 1. **Extended Stable:** 폴백이 없으므로 캐시를 만들지 못하면 Extended 사용자는 쓸 수 없습니다. 얻는 방법을 찾을 때까지는 README에 지원하지 않는다고 적습니다.
+2. **코호트 전용 Stable 빌드(.38·.88 등):** 지금 구조로는 이 빌드 사용자에게 캐시가 없어서 모드가 동작하지 않습니다. 실제 사용자 비율은 알 수 없습니다(versionhistory의 비율은 묶음 안의 비율). 선택지는 두 가지입니다.
+   - 받아들이고 README에 적는다.
+   - 심볼 서버의 최근 `chrome.dll` 바이너리를 훑어서, x64이고 캐시가 없는 빌드를 모두 만든다. Canary·Dev까지 덮을 수 있지만, 바이너리를 하루 수 GB 받아야 하고 대상 빌드마다 PDB 1.1 GB를 받습니다.
 
 ## 확인할 것
 
@@ -161,7 +180,8 @@ Windhawk (사용자 PC)
    - `Chrome-bin/<버전>/chrome.dll`은 **압축 없이(Copy)** 저장돼 있습니다. 파일 264개 폴더 중 262개가 Copy이고, 나머지 2개는 BCJ2라 표준 라이브러리로 풀 수 없지만 `chrome.dll`과는 무관합니다.
    - 표준 라이브러리만으로 꺼낸 `chrome.dll`이 설치된 파일과 바이트 단위로 같았습니다.
    - `build_cache.py` 전체 실행(설치 파일 다운로드, 추출, 이 PC의 PDB로 심볼 찾기)은 1분 30초, 최대 메모리 2.2 GB였고, 생성된 파일의 주소 17개가 Windhawk가 찾은 값과 같았습니다.
-   - PDB 다운로드는 `Accept-Encoding: gzip`이면 gzip으로 오는 것만 확인했습니다(앞 4 MB). `Content-Length`는 오지 않습니다. 전체 다운로드는 CI에서 처음 확인합니다.
+   - PDB 다운로드는 `Accept-Encoding: gzip`이면 gzip으로 옵니다. `Content-Length`는 오지 않습니다.
+   - 첫 CI 실행(2026-12-01)은 158.0.8127.37·.89와 159.0.8154.33의 파일을 만들었고, `build` job이 PDB 3개를 받고도 1분 19초에 끝났습니다. `raw.githubusercontent.com`에서 받은 .37 파일은 Windhawk 값과 같았고, 없는 파일은 404였습니다.
 2. ~~표준 라이브러리만 쓰는 Python PDB(MSF) 리더가 5.8 GB PDB에서 걸리는 시간과 메모리.~~ 확인함(2026-12-01, `tools/symbol-cache/pdb_publics.py`).
    - Chrome 158.0.8127.37 PDB에서 6.6초, 최대 메모리 2.1 GB(심볼 레코드 스트림을 한 번에 읽음).
    - 17개 주소가 Windhawk가 저장한 로컬 캐시 값(`HKLM\SOFTWARE\Windhawk\Engine\ModsWritable\<mod>\SymbolCache`)과 모두 같았습니다. 모두 `.text`에 있고 ICF 별칭은 없었습니다.
