@@ -1,0 +1,16 @@
+{
+  "channels": {
+    "stable": "x64-stable-multi-chrome",
+    "beta": "x64-beta-multi-chrome"
+  },
+  "namespaces": {
+    "s1": {
+      "symbolsSha256": "fbe07851570fe0cc936d4e1a2fe98bac640effc71c579e12ba4badeb318ee2f0",
+      "required": [
+        "?ShouldWindowContentsBeTransparent@BrowserDesktopWindowTreeHostWin@@EEBA_NXZ",
+        "?OnPaint@BrowserFrameViewWin@@MEAAXPEAVCanvas@gfx@@@Z",
+        "?HWNDForView@views@@YAPEAUHWND__@@PEBVView@1@@Z"
+      ]
+    }
+  }
+}

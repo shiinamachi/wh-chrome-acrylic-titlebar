@@ -1,0 +1,253 @@
+"""Tests for build_cache.py. The network calls are replaced with synthetic
+installers and PDBs."""
+
+from __future__ import annotations
+
+import contextlib
+import gzip
+import hashlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import build_cache  # noqa: E402
+from build_cache import (BuildError, Installer, cache_content,  # noqa: E402
+                         copy_gunzip, parse_omaha_response,
+                         parse_serving_versions, save_index, symbols_sha256)
+from test_pdb_publics import (DBI_AGE, GUID, build_pdb, build_pe,  # noqa: E402
+                              pub32)
+from test_sevenzip import build_7z  # noqa: E402
+
+VERSION = '1.0.0.1'
+PDB_ID = 'DE57ACB5DDEEFF094C4C44205044422E3'
+NAMES = ['?A@@YAXXZ', '?B@@YAXXZ', '?C@@YAXXZ']
+
+MOD_SOURCE = '''
+    WindhawkUtils::SYMBOL_HOOK chromeDllHooks[] = {
+        {{L"?A@@YAXXZ"}, &address[kA], nullptr, true},
+        {{L"?B@@YAXXZ"}, &address[kB], nullptr, true},
+        {{L"?C@@YAXXZ"}, &address[kC], nullptr, true},
+    };
+'''
+
+OMAHA_RESPONSE = b'''<?xml version="1.0" encoding="UTF-8"?>
+<response protocol="3.0" server="prod"><app appid="{8A69D345-D564-463C-AFF1-A69D9E530F96}" status="ok">
+<updatecheck status="ok"><urls>
+<url codebase="http://edgedl.me.gvt1.com/edgedl/release2/chrome/abc_158.0.8127.37/"/>
+<url codebase="https://edgedl.me.gvt1.com/edgedl/release2/chrome/abc_158.0.8127.37/"/>
+<url codebase="https://dl.google.com/release2/chrome/abc_158.0.8127.37/"/>
+</urls><manifest version="158.0.8127.37"><packages>
+<package hash_sha256="e642" name="158.0.8127.37_chrome_installer_uncompressed.exe" required="true" size="536480168"/>
+</packages></manifest></updatecheck></app></response>'''
+
+
+def installer_bytes(version: str = VERSION) -> bytes:
+    return build_7z([('copy', [
+        (f'Chrome-bin/{version}/chrome.dll', build_pe(GUID, DBI_AGE)),
+        (f'Chrome-bin/{version}/other.dll', b'other'),
+    ])], directories=['Chrome-bin'], prefix=b'MZ' + b'\x00' * 100)
+
+
+CLEAN_RECORDS = pub32('?A@@YAXXZ', 1, 0x100) + pub32('?B@@YAXXZ', 1, 0x200)
+
+
+class FakeNetwork:
+    """Stands in for the network functions of build_cache."""
+
+    def __init__(self, records: bytes = CLEAN_RECORDS):
+        self.installer = installer_bytes()
+        self.pdb = build_pdb(records)
+        self.installer_downloads = 0
+        self.pdb_downloads = 0
+
+    def serving_versions(self, channel: str) -> list[str]:
+        return [VERSION]
+
+    def find_installer(self, ap: str, version: str) -> Installer:
+        return Installer(version, 'https://example.invalid/installer.exe',
+                         len(self.installer),
+                         hashlib.sha256(self.installer).hexdigest())
+
+    def download(self, url, path, expected_sha256=None, expected_size=None):
+        self.installer_downloads += 1
+        path.write_bytes(self.installer)
+
+    def download_pdb(self, pdb_id: str, path: Path) -> None:
+        self.pdb_downloads += 1
+        path.write_bytes(self.pdb)
+
+    @contextlib.contextmanager
+    def patched(self):
+        with mock.patch.multiple(build_cache,
+                                 serving_versions=self.serving_versions,
+                                 find_installer=self.find_installer,
+                                 download=self.download,
+                                 download_pdb=self.download_pdb):
+            yield
+
+
+class BuildTest(unittest.TestCase):
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.out = self.tmp / 'out'
+        self.mod = self.tmp / 'mod.wh.cpp'
+        self.mod.write_text(MOD_SOURCE, encoding='utf-8')
+        self.write_config(['?A@@YAXXZ'])
+        patcher = mock.patch.dict(os.environ, {'GITHUB_SHA': ''})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def write_config(self, required: list[str],
+                     symbols_hash: str | None = None):
+        config = self.tmp / 'config.json'
+        config.write_text(json.dumps({
+            'channels': {'stable': 'x64-stable-multi-chrome'},
+            'namespaces': {
+                't1': {
+                    'symbolsSha256': symbols_hash or symbols_sha256(NAMES),
+                    'required': required,
+                },
+            },
+        }), encoding='utf-8')
+        patcher = mock.patch.object(build_cache, 'CONFIG_PATH', config)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_main(self, network: FakeNetwork, *extra: str) -> tuple[int, str]:
+        out = io.StringIO()
+        with network.patched(), contextlib.redirect_stdout(out):
+            code = build_cache.main([
+                '--mod', str(self.mod), '--namespace', 't1', '--out',
+                str(self.out), '--work', str(self.tmp), *extra
+            ])
+        return code, out.getvalue()
+
+    def cache_file(self) -> Path:
+        return self.out / 't1' / f'pdb_{PDB_ID}.txt'
+
+    def test_builds_cache_file(self):
+        network = FakeNetwork()
+        code, log = self.run_main(network)
+        self.assertEqual(code, 0, log)
+        self.assertEqual(
+            self.cache_file().read_text(encoding='utf-8'),
+            f'1#chrome-{VERSION}#gen-local#?A@@YAXXZ#{0x1100}'
+            f'#?B@@YAXXZ#{0x1200}#?C@@YAXXZ#')
+        index = json.loads((self.out / 'index.json').read_text())
+        self.assertEqual(index['builds'][VERSION]['pdbId'], PDB_ID)
+        self.assertEqual(index['builds'][VERSION]['channels'], ['stable'])
+        self.assertEqual(index['builds'][VERSION]['namespaces'], ['t1'])
+        # Downloads are removed.
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()),
+                         ['config.json', 'mod.wh.cpp', 'out'])
+
+    def test_skips_known_build(self):
+        self.run_main(FakeNetwork())
+        network = FakeNetwork()
+        code, log = self.run_main(network)
+        self.assertEqual(code, 0, log)
+        self.assertIn('already done', log)
+        self.assertEqual(network.installer_downloads, 0)
+
+    def test_uses_symbol_store(self):
+        network = FakeNetwork()
+        store = self.tmp / 'store'
+        pdb_dir = store / 'chrome.dll.pdb' / PDB_ID
+        pdb_dir.mkdir(parents=True)
+        (pdb_dir / 'chrome.dll.pdb').write_bytes(network.pdb)
+        code, log = self.run_main(network, '--symbol-store', str(store))
+        self.assertEqual(code, 0, log)
+        self.assertEqual(network.pdb_downloads, 0)
+        self.assertTrue(self.cache_file().exists())
+
+    def test_icf_alias_blocks_the_file(self):
+        records = CLEAN_RECORDS + pub32('?Folded@@YAXXZ', 1, 0x200)
+        code, log = self.run_main(FakeNetwork(records))
+        self.assertEqual(code, 1)
+        self.assertIn('ICF', log)
+        self.assertFalse(self.cache_file().exists())
+
+    def test_symbol_outside_code_blocks_the_file(self):
+        records = CLEAN_RECORDS + pub32('?C@@YAXXZ', 2, 0x10)
+        code, log = self.run_main(FakeNetwork(records))
+        self.assertEqual(code, 1)
+        self.assertIn('not in executable code', log)
+        self.assertFalse(self.cache_file().exists())
+
+    def test_missing_required_symbol_is_written_but_fails(self):
+        self.write_config(['?C@@YAXXZ'])
+        code, log = self.run_main(FakeNetwork())
+        self.assertEqual(code, 1)
+        self.assertIn('Required symbol is missing', log)
+        self.assertTrue(self.cache_file().exists())
+
+    def test_symbol_list_must_match_namespace(self):
+        self.write_config(['?A@@YAXXZ'], symbols_hash='0' * 64)
+        code, log = self.run_main(FakeNetwork())
+        self.assertEqual(code, 1)
+        self.assertIn('add a new namespace', log)
+
+    def test_installer_without_the_version_fails(self):
+        network = FakeNetwork()
+        network.installer = installer_bytes('9.9.9.9')
+        code, log = self.run_main(network)
+        self.assertEqual(code, 1)
+        self.assertIn('not in the archive', log)
+
+
+class HelpersTest(unittest.TestCase):
+
+    def test_parse_serving_versions(self):
+        data = {'releases': [{'version': '158.0.8127.89'},
+                             {'version': '158.0.8127.37'},
+                             {'version': '158.0.8127.89'}]}
+        self.assertEqual(parse_serving_versions(data),
+                         ['158.0.8127.89', '158.0.8127.37'])
+        self.assertEqual(parse_serving_versions({}), [])
+
+    def test_parse_omaha_response(self):
+        installer = parse_omaha_response(OMAHA_RESPONSE)
+        self.assertEqual(installer.version, '158.0.8127.37')
+        self.assertEqual(
+            installer.url, 'https://dl.google.com/release2/chrome/abc_158.0.'
+            '8127.37/158.0.8127.37_chrome_installer_uncompressed.exe')
+        self.assertEqual(installer.size, 536480168)
+
+    def test_parse_omaha_noupdate(self):
+        body = (b'<response><app status="ok"><updatecheck status="noupdate"/>'
+                b'</app></response>')
+        with self.assertRaisesRegex(BuildError, 'noupdate'):
+            parse_omaha_response(body)
+
+    def test_copy_gunzip(self):
+        data = os.urandom(3 << 20)
+        out = io.BytesIO()
+        copy_gunzip(io.BytesIO(gzip.compress(data)), out)
+        self.assertEqual(out.getvalue(), data)
+        with self.assertRaises(BuildError):
+            copy_gunzip(io.BytesIO(gzip.compress(data)[:-100]), io.BytesIO())
+
+    def test_cache_content_rejects_separator(self):
+        with self.assertRaises(BuildError):
+            cache_content('a#b', 'c', {})
+
+    def test_index_is_sorted_by_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'index.json')
+            save_index(path, {'builds': {'10.0.0.0': {}, '9.0.0.0': {}}})
+            index = json.loads(path.read_text())
+            self.assertEqual(list(index['builds']), ['9.0.0.0', '10.0.0.0'])
+
+
+if __name__ == '__main__':
+    unittest.main()
