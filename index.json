@@ -1,3 +1,34 @@
 {
-  "builds": {}
+  "builds": {
+    "158.0.8127.37": {
+      "pdbId": "DE57ACB5DDEEFF094C4C44205044422E1",
+      "channels": [
+        "stable"
+      ],
+      "namespaces": [
+        "s1"
+      ],
+      "added": "2026-12-01"
+    },
+    "158.0.8127.89": {
+      "pdbId": "9E2C53DCC370FE144C4C44205044422E1",
+      "channels": [
+        "stable"
+      ],
+      "namespaces": [
+        "s1"
+      ],
+      "added": "2026-12-01"
+    },
+    "159.0.8154.33": {
+      "pdbId": "9B8878F58651B2CA4C4C44205044422E1",
+      "channels": [
+        "beta"
+      ],
+      "namespaces": [
+        "s1"
+      ],
+      "added": "2026-12-01"
+    }
+  }
 }
