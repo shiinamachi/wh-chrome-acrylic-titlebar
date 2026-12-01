@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -23,6 +24,7 @@ from build_cache import (BuildError, Installer, cache_content,  # noqa: E402
                          parse_serving_versions, save_index, symbols_sha256)
 from test_pdb_publics import (DBI_AGE, GUID, build_pdb, build_pe,  # noqa: E402
                               pub32)
+from mod_symbols import symbols_from_mod_source  # noqa: E402
 from test_sevenzip import build_7z  # noqa: E402
 
 VERSION = '1.0.0.1'
@@ -230,6 +232,29 @@ class BuildTest(unittest.TestCase):
         code, log = self.run_main(network)
         self.assertEqual(code, 1)
         self.assertIn('not in the archive', log)
+
+
+class ModTest(unittest.TestCase):
+    """The mod in this repository and config.json agree."""
+
+    def test_mod_uses_latest_namespace(self):
+        repo = Path(__file__).resolve().parents[2]
+        source = (repo / 'chrome-acrylic-titlebar.wh.cpp').read_text(
+            encoding='utf-8')
+        config = json.loads(build_cache.CONFIG_PATH.read_text(
+            encoding='utf-8'))
+        latest = list(config['namespaces'])[-1]
+
+        url = ''.join(re.findall(
+            r'L"([^"]*)"',
+            re.search(r'kSymbolCacheUrl\[\]\s*=\s*((?:\s*L"[^"]*")+);',
+                      source).group(1)))
+        self.assertEqual(
+            url, 'https://raw.githubusercontent.com/shiinamachi/'
+            f'wh-chrome-acrylic-titlebar/symbol-cache/{latest}')
+        self.assertEqual(
+            symbols_sha256(symbols_from_mod_source(source)),
+            config['namespaces'][latest]['symbolsSha256'])
 
 
 class HelpersTest(unittest.TestCase):

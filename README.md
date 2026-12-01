@@ -14,33 +14,45 @@ Incognito windows get a darker tint, so you can still tell them apart:
 
 - Windows 11 22H2 or later, with **Transparency effects** turned on
   (Settings > Personalization > Colors).
-- Google Chrome, 64-bit. Tested with Chrome 158.
+- Google Chrome, 64-bit, from the Stable or Beta channel. Tested with
+  Chrome 158.
 
 ## Getting started
 
-To find the parts of Chrome it changes, the mod needs Chrome's debug symbols.
-The first time, Windhawk downloads them from Google's symbol server,
-`chromium-browser-symsrv.commondatastorage.googleapis.com`, which takes a
-while. The request tells the server which Chrome version is installed. You can
-turn this off with the **Download symbols from Google** setting.
+1. Enable the mod.
+2. Fully exit Chrome, including any instance running in the background, and
+   start it again. The effect is applied.
 
-1. Enable the mod and start Chrome. Chrome opens normally, without the
-   effect, while the symbols download in the background (about 1.1 GB).
-2. Wait a few minutes for the download to finish.
-3. Fully exit Chrome, including any instance running in the background, and
-   start it again. The effect is now applied.
+To find the parts of Chrome it changes, the mod needs to know where they are in
+your exact Chrome build. When Chrome starts, Windhawk downloads a small file
+(a few KB) with these locations from the mod's
+[symbol cache](https://github.com/shiinamachi/wh-chrome-acrylic-titlebar/tree/symbol-cache)
+on GitHub, once for each Chrome build. The cache is run by the mod's author,
+not by Windhawk or Google. It is made from Google's official Chrome installers
+and debug symbols, and new Chrome releases are usually added within an hour.
 
-Later starts apply the effect right away. After each Chrome update, the
-symbols for the new version are downloaded once more, so repeat these steps.
+If the download takes more than 4 seconds, Chrome starts without the effect;
+it's applied the next time you start Chrome.
 
-The symbols take about 6 GB on disk for each Chrome version and are kept in
-Windhawk's Symbols folder (`C:\ProgramData\Windhawk\Engine\Symbols` for a
-regular install). Symbols for old Chrome versions aren't removed
-automatically; delete their folders to free disk space.
+### If the effect doesn't appear
 
-While the symbols for your Chrome version aren't downloaded yet, Chrome may
-take up to 4 extra seconds to start. If you turn the mod off or update it
-during that first download, Windhawk waits until the download finishes.
+Chrome then works as usual, just without the effect. This happens when your
+Chrome build isn't in the cache:
+
+- for a short time after a Chrome update;
+- for the Extended Stable, Dev and Canary channels;
+- for some Stable builds that Google gives only to part of its users.
+
+After a failed attempt, Windhawk waits up to 4 hours before trying again. To
+try again right away, disable and enable the mod in Windhawk, then restart
+Chrome.
+
+### Upgrading from version 1.0
+
+Version 1.0 downloaded Chrome's debug symbols instead, about 6 GB on disk for
+each Chrome version. They're no longer needed: you can delete the
+`chrome.dll.pdb` folder in Windhawk's Symbols folder
+(`C:\ProgramData\Windhawk\Engine\Symbols` for a regular install).
 
 ## Settings
 
@@ -101,13 +113,14 @@ Once the tab strip is see-through, Windows' own minimize, maximize and close
 buttons would show up behind Chrome's. This hides them. As a side effect, the
 Alt+Space window menu may not open in Chrome windows.
 
-### Download symbols from Google
+### Use the online symbol cache
 
 Default: on
 
-Lets Windhawk download Chrome's symbols when they aren't on your PC yet. If you
-turn it off, the mod only works with symbols that were already downloaded.
-Restart Chrome to apply.
+Lets Windhawk download the file for your Chrome build from the mod's symbol
+cache on GitHub (`raw.githubusercontent.com`). GitHub sees your IP address and
+which Chrome build you use. If you turn it off, the mod only works with Chrome
+builds it already worked with. Restart Chrome to apply.
 
 ## Good to know
 
@@ -123,4 +136,4 @@ Restart Chrome to apply.
 
 Hiding the duplicate caption buttons and loading symbols in the background are
 adapted from [Brave Acrylic](https://windhawk.net/mods/brave-acrylic) by
-bardelyne (MIT).
+bardelyne (MIT), which also showed the way for an author-hosted symbol cache.
