@@ -1,0 +1,45 @@
+name: Symbol cache tests
+
+on:
+  push:
+    paths:
+      - 'tools/symbol-cache/**'
+      - 'chrome-acrylic-titlebar.wh.cpp'
+      - '.github/workflows/symbol-cache-tests.yml'
+  pull_request:
+    paths:
+      - 'tools/symbol-cache/**'
+      - 'chrome-acrylic-titlebar.wh.cpp'
+      - '.github/workflows/symbol-cache-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Unit tests
+        run: python3 -m unittest discover -s tools/symbol-cache -v
+
+      - name: The mod's symbol list matches the latest namespace
+        run: |
+          python3 -I - <<'EOF'
+          import json, sys
+          sys.path.insert(0, 'tools/symbol-cache')
+          from build_cache import symbols_sha256
+          from mod_symbols import symbols_from_mod_source
+          config = json.load(open('tools/symbol-cache/config.json'))
+          latest = list(config['namespaces'])[-1]
+          names = symbols_from_mod_source(
+              open('chrome-acrylic-titlebar.wh.cpp', encoding='utf-8').read())
+          if symbols_sha256(names) != config['namespaces'][latest]['symbolsSha256']:
+              sys.exit(f'The symbol list changed; add a namespace after {latest} '
+                       'to tools/symbol-cache/config.json and point the mod to it')
+          print(f'Symbols match namespace {latest}')
+          EOF
