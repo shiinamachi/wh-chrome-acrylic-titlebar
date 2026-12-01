@@ -1,0 +1,120 @@
+# Builds the online symbol cache that the mod reads through Windhawk's
+# `onlineCacheUrl`, and publishes it to the `symbol-cache` branch.
+# See docs/symbol-cache-design.md.
+name: Symbol cache
+
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Channel (stable or beta). Leave empty for all.
+        required: false
+        default: ''
+      version:
+        description: Build only this version (needs a channel).
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: symbol-cache
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      ok: ${{ steps.build.outcome == 'success' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: symbol-cache
+          path: cache
+          persist-credentials: false
+
+      - name: Build cache files
+        id: build
+        continue-on-error: true
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -uo pipefail
+          df -h "$RUNNER_TEMP"
+          config=tools/symbol-cache/config.json
+          status=0
+          for ns in $(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["namespaces"]))' "$config"); do
+            ref=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["namespaces"][sys.argv[2]].get("modRef", ""))' "$config" "$ns")
+            mod=chrome-acrylic-titlebar.wh.cpp
+            if [ -n "$ref" ]; then
+              mod="$RUNNER_TEMP/mod-$ns.wh.cpp"
+              git show "$ref:chrome-acrylic-titlebar.wh.cpp" > "$mod" || { status=1; continue; }
+            fi
+            args=(--mod "$mod" --namespace "$ns" --out cache --work "$RUNNER_TEMP")
+            if [ -n "$CHANNEL" ]; then args+=(--channel "$CHANNEL"); fi
+            if [ -n "$VERSION" ]; then args+=(--version "$VERSION"); fi
+            echo "::group::Namespace $ns"
+            python3 -I tools/symbol-cache/build_cache.py "${args[@]}" || status=1
+            echo "::endgroup::"
+          done
+          exit $status
+
+      - name: Upload cache files
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbol-cache
+          path: cache/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: symbol-cache
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: symbol-cache
+          path: ${{ runner.temp }}/symbol-cache
+
+      - name: Commit new files
+        run: |
+          set -euo pipefail
+          cp -R "$RUNNER_TEMP/symbol-cache/." .
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes"
+            exit 0
+          fi
+          versions=$(git diff --cached --name-only -- '*/pdb_*.txt' | xargs -r -n1 head -c 200 | grep -o 'chrome-[0-9.]*' | sort -uV | tr '\n' ' ')
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898299+github-actions[bot]@users.noreply.github.com'
+          git commit -q -m "Update symbol cache: ${versions:-index}" -m "Source: ${GITHUB_REPOSITORY}@${GITHUB_SHA}"
+          git push origin HEAD:symbol-cache
+
+      - name: Report build problems
+        if: needs.build.outputs.ok != 'true'
+        run: |
+          echo "::error::Some builds failed or need a look; see the build job log."
+          exit 1
