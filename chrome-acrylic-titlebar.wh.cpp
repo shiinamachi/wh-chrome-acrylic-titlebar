@@ -346,14 +346,13 @@ decltype(&LoadLibraryExW) g_origLoadLibraryExW = nullptr;
 // Settings
 
 void LoadSettings() {
-    PCWSTR backdrop = Wh_GetStringSetting(L"backdrop");
+    const auto backdrop = WindhawkUtils::StringSetting::make(L"backdrop");
     UINT type = kBackdropAcrylic;
-    if (backdrop && !wcscmp(backdrop, L"mica")) {
+    if (!wcscmp(backdrop, L"mica")) {
         type = kBackdropMica;
-    } else if (backdrop && !wcscmp(backdrop, L"tabbed")) {
+    } else if (!wcscmp(backdrop, L"tabbed")) {
         type = kBackdropMicaAlt;
     }
-    Wh_FreeStringSetting(backdrop);
     g_backdrop.store(type);
     g_inactiveTabs.store(Wh_GetIntSetting(L"inactiveTabs") != 0);
     g_toolbar.store(Wh_GetIntSetting(L"toolbar") != 0);
