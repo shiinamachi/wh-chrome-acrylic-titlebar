@@ -180,7 +180,7 @@ bardelyne (MIT), which also showed the way for an author-hosted symbol cache.
 - hideNativeCaptionButtons: true
   $name: Hide duplicate Windows caption buttons
   $description: Hide the Windows minimize, maximize and close buttons that would show behind Chrome's own. The Alt+Space window menu may not open in Chrome windows.
-- symbolCache: true
+- downloadSymbols: true
   $name: Use the online symbol cache
   $description: Download the small file that tells the mod where to find what it changes in your Chrome build, from the mod's symbol cache on GitHub. GitHub sees your IP address and which Chrome build you use. When off, the mod only works with Chrome builds it already worked with. Restart Chrome to apply.
 */
@@ -356,7 +356,9 @@ void LoadSettings() {
     g_translucentControls.store(Wh_GetIntSetting(L"translucentControls") != 0);
     g_incognitoTint.store(Wh_GetIntSetting(L"incognitoTint") != 0);
     g_hideCaptions.store(Wh_GetIntSetting(L"hideNativeCaptionButtons") != 0);
-    g_symbolCache.store(Wh_GetIntSetting(L"symbolCache") != 0);
+    // Version 1.0 used this key for downloading Chrome's symbols. Keeping it
+    // keeps the network access off for users who turned that off.
+    g_symbolCache.store(Wh_GetIntSetting(L"downloadSymbols") != 0);
 }
 
 // ---------------------------------------------------------------------------
