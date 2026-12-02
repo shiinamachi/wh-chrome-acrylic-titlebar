@@ -24,8 +24,9 @@ Incognito windows get a darker tint, so you can still tell them apart:
    start it again. The effect is applied.
 
 To find the parts of Chrome it changes, the mod needs to know where they are in
-your exact Chrome build. When Chrome starts, Windhawk downloads a small file
-(a few KB) with these locations from the mod's
+your exact Chrome build. When Chrome starts, or when you enable the mod while
+Chrome is running, Windhawk downloads a small file (a few KB) with these
+locations from the mod's
 [symbol cache](https://github.com/shiinamachi/wh-chrome-acrylic-titlebar/tree/symbol-cache)
 on GitHub, once for each Chrome build. The cache is run by the mod's author,
 not by Windhawk or Google. It is made from Google's official Chrome installers
@@ -53,6 +54,9 @@ Version 1.0 downloaded Chrome's debug symbols instead, about 6 GB on disk for
 each Chrome version. They're no longer needed: you can delete the
 `chrome.dll.pdb` folder in Windhawk's Symbols folder
 (`C:\ProgramData\Windhawk\Engine\Symbols` for a regular install).
+
+If you turned off "Download symbols from Google" in version 1.0, the new "Use
+the online symbol cache" setting stays off. Turn it on to use the cache.
 
 ## Settings
 
