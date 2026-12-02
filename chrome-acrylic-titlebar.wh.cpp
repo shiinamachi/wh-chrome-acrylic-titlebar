@@ -860,7 +860,9 @@ void SyncCaptions() {
 }
 
 BOOL CALLBACK UpdateBackdropWindow(HWND window, LPARAM) {
-    if (IsBrowserFrameWindow(window)) {
+    DWORD process = 0;
+    GetWindowThreadProcessId(window, &process);
+    if (process == GetCurrentProcessId() && IsBrowserFrameWindow(window)) {
         const UINT backdrop = g_backdrop.load();
         g_origDwmSetWindowAttribute(window, kBackdropTypeAttribute, &backdrop,
                                     sizeof(backdrop));
