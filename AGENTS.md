@@ -182,7 +182,7 @@ Chrome은 창에 Mica 배경을 지정하지만 탭 줄과 주소창 줄을 불�
 
 ## 심볼 캐시
 
-모드는 Chrome PDB를 받지 않습니다. Windhawk가 로컬 캐시 다음으로 `onlineCacheUrl`(`kSymbolCacheUrl`)의 `<namespace>/pdb_<PDB ID>.txt`를 받아 주소를 얻습니다. `symbolServer`는 빈 문자열이라 Symbols 폴더에 이미 있는 PDB만 씁니다. 받은 주소는 모두 `chrome.dll`의 실행 가능한 섹션 안에 있어야 하고, 하나라도 아니면 Chrome을 건드리지 않습니다. 설계와 확인한 사실은 `docs/symbol-cache-design.md`에 있습니다.
+모드는 기본 설정에서 Chrome PDB를 받지 않습니다. Windhawk가 로컬 캐시 다음으로 `onlineCacheUrl`(`kSymbolCacheUrl`)의 `<namespace>/pdb_<PDB ID>.txt`를 받아 주소를 얻습니다. `symbolServer`는 빈 문자열이라 Symbols 폴더에 이미 있는 PDB만 씁니다. 사용자가 폴백 설정(`googleSymbolsFallback`, 기본 꺼짐)을 켜면 `symbolServer`가 Chromium 심볼 서버가 되어, 캐시에 없는 빌드의 PDB를 받습니다(상류 메인테이너 요청). 받은 주소는 모두 `chrome.dll`의 실행 가능한 섹션 안에 있어야 하고, 하나라도 아니면 Chrome을 건드리지 않습니다. 설계와 확인한 사실은 `docs/symbol-cache-design.md`에 있습니다.
 
 - **생성:** `.github/workflows/symbol-cache.yml`이 30분마다 versionhistory에서 Stable·Beta의 배포 중인 빌드를 찾아, Omaha 설치 파일의 `chrome.dll`과 Chromium 심볼 서버의 PDB로 캐시 파일을 만들고 `symbol-cache` 브랜치에 커밋합니다. 도구는 `tools/symbol-cache/`에 있고 표준 라이브러리만 씁니다.
 - **올리지 않는 경우:** 한 심볼이 여러 주소에 있거나, 실행 코드 밖에 있거나, 다른 공개 심볼과 주소를 공유(ICF)하면 그 빌드의 파일을 만들지 않고 워크플로를 실패시킵니다. 필수 심볼이 없으면 파일은 만들고 실패로 표시합니다. 실패 알림이 오면 그 Chrome 빌드에 맞춰 모드를 고칠지 판단합니다.

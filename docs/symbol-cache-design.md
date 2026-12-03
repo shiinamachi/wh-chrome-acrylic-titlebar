@@ -4,13 +4,15 @@
 
 결정 (2026-12-01): **모드는 Google 심볼 서버에서 PDB를 받지 않습니다.** 주소는 자체 캐시에서만 받고, 폴백은 두지 않습니다.
 
+결정 변경 (2026-12-03): 상류 메인테이너가 1.1.0 PR(ramensoftware/windhawk-mods#8226)에서 캐시에 없는 빌드를 위해 Chrome 심볼 서버 폴백을 남기라고 요청했습니다. 그래서 **켤 수 있는 폴백(`googleSymbolsFallback`, 기본 꺼짐)**을 둡니다. Brave Acrylic의 `allowBraveSymbolServerFallback`과 같은 방식입니다. 기본 동작에서는 여전히 PDB를 받지 않습니다.
+
 ## 배경과 목표
 
 지금은 Chrome 버전마다 Windhawk가 `chrome.dll.pdb`를 받습니다. 다운로드는 약 1.1 GB, 디스크는 약 5.4~6 GB입니다. 모드에 필요한 것은 심볼 17개의 주소뿐입니다.
 
-- **목표:** 어떤 사용자도 PDB를 받지 않게 합니다. Chrome Stable·Beta 사용자는 몇 KB짜리 캐시 파일만 받고, 처음 실행할 때부터 4초 대기 시간 안에 효과가 적용됩니다.
+- **목표:** 기본 설정에서는 어떤 사용자도 PDB를 받지 않게 합니다. Chrome Stable·Beta 사용자는 몇 KB짜리 캐시 파일만 받고, 처음 실행할 때부터 4초 대기 시간 안에 효과가 적용됩니다.
 - **비목표:** Dev·Canary 지원, PDB 없이 주소 찾기(패턴 검색), 상류 공식 캐시 대체.
-- **대가:** 캐시가 없는 빌드(Dev·Canary, 아직 방법이 없는 Extended Stable, 배포 직후 파일이 올라가기 전의 새 버전)에서는 모드가 동작하지 않습니다. Chrome은 원래대로 동작합니다.
+- **대가:** 캐시가 없는 빌드(Dev·Canary, 아직 방법이 없는 Extended Stable, 배포 직후 파일이 올라가기 전의 새 버전)에서는 폴백을 켜지 않는 한 모드가 동작하지 않습니다. Chrome은 원래대로 동작합니다.
 
 ## 확인한 사실
 
@@ -129,10 +131,10 @@ Windhawk (사용자 PC)
 ### 모드 변경
 
 - `options.onlineCacheUrl`에 캐시 URL을 넣습니다.
-- `options.symbolServer = L""`로 고정합니다. 이미 받아 둔 PDB만 쓰고 새로 받지 않습니다. `kChromeSymbolServer` 상수는 지웁니다. `noUndecoratedSymbols = TRUE`는 로컬 PDB를 읽을 때를 위해 그대로 둡니다.
+- `options.symbolServer`는 폴백 설정이 꺼져 있으면 `L""`입니다. 이미 받아 둔 PDB만 쓰고 새로 받지 않습니다. 켜져 있으면 `kChromeSymbolServer`(Chromium 심볼 서버)라서 캐시에 없는 빌드의 PDB를 받습니다. `noUndecoratedSymbols = TRUE`는 PDB를 읽을 때를 위해 그대로 둡니다.
 - 설정:
-  - `downloadSymbols`("Download symbols from Google")와 `g_downloadSymbols`를 지웁니다. Windhawk는 남아 있는 옛 설정 값을 무시합니다.
-  - 새 설정 `symbolCache`("Use the online symbol cache", 기본 켜짐)를 둡니다. GitHub에 요청을 보내고 싶지 않은 사용자를 위한 것입니다. 끄면 `onlineCacheUrl = L""`이고, 이미 찾아 둔 주소(로컬 캐시)나 이미 있는 PDB로만 동작합니다.
+  - "Use the online symbol cache"(기본 켜짐)는 1.0의 설정 키 `downloadSymbols`를 그대로 씁니다. 처음에는 새 키 `symbolCache`를 썼지만, 1.0에서 다운로드를 끈 사용자에게 다시 네트워크 접근이 켜진다는 AI 리뷰 지적에 따라 바꿨습니다. 끄면 `onlineCacheUrl = L""`이고, 이미 찾아 둔 주소(로컬 캐시)나 이미 있는 PDB로만 동작합니다.
+  - "Download symbols from Google as a fallback"(`googleSymbolsFallback`, 기본 꺼짐)을 켜면 `symbolServer`에 Chromium 심볼 서버를 넣습니다. 캐시를 끈 상태에서도 PDB를 받습니다.
 - 작업 스레드와 4초 대기는 PDB를 오래 받는 동안 Chrome 시작을 막지 않으려고 넣은 장치입니다. 캐시 조회도 네트워크를 쓰고 로컬 PDB 읽기도 느릴 수 있으므로 이번에는 그대로 두고, 구현 후 실제 소요 시간을 보고 다시 판단합니다.
 - **주소 검증:** 이 모드의 `SYMBOL_HOOK`은 주소만 받고(`hookFunction = nullptr`) 후킹은 모드가 직접 합니다. 그래서 후킹하기 전에 각 주소가 `chrome.dll`의 실행 가능한 섹션 안에 있는지 확인하고, 아니면 Chrome을 건드리지 않습니다. 엔진의 범위 검사보다 좁게 막는 장치입니다.
 - README·설정 설명:
@@ -168,7 +170,7 @@ Windhawk (사용자 PC)
 
 ## 결정할 것
 
-1. **Extended Stable:** 폴백이 없으므로 캐시를 만들지 못하면 Extended 사용자는 쓸 수 없습니다. 얻는 방법을 찾을 때까지는 README에 지원하지 않는다고 적습니다.
+1. **Extended Stable:** 캐시를 만들지 못하면 Extended 사용자는 폴백을 켜야 쓸 수 있습니다. 얻는 방법을 찾을 때까지는 README에 지원하지 않는다고 적습니다.
 2. ~~**코호트 전용 Stable 빌드(.38·.88 등)**~~ 결정 (2026-12-01): **받아들이고 README에 적습니다.** 이 빌드 사용자에게는 모드가 동작하지 않습니다. 실제 사용자 비율은 알 수 없습니다(versionhistory의 비율은 묶음 안의 비율). 검토했던 대안은 심볼 서버의 최근 `chrome.dll` 바이너리를 훑어서 x64 빌드를 모두 만드는 것입니다. Canary·Dev까지 덮을 수 있지만, 바이너리를 하루 수 GB 받아야 하고 대상 빌드마다 PDB 1.1 GB를 받습니다.
 
 ## 확인할 것
