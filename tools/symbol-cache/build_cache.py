@@ -1,11 +1,13 @@
 """Builds Windhawk online symbol cache files for Chrome builds.
 
 For each Chrome build that is being served or was served in the last few
-days (or the one given with --version), downloads the official installer,
+days (or the one given with --version), downloads the official installer and
 takes chrome.dll out of it, downloads the matching PDB from Chromium's symbol
 server, finds the mod's symbols and writes
 `<out>/<namespace>/pdb_<PDB ID>.txt` in the format that Windhawk's engine
-reads. Builds whose file already exists are skipped.
+reads. Builds whose file already exists are skipped. For a build that the
+update server doesn't hand out (a partial rollout), chrome.dll comes from
+Chromium's symbol server instead.
 
 Usage:
     python build_cache.py --mod chrome-acrylic-titlebar.wh.cpp \\
@@ -27,6 +29,7 @@ import re
 import shutil
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ElementTree
 import zlib
@@ -38,7 +41,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import sevenzip  # noqa: E402
 from mod_symbols import symbols_from_mod_source  # noqa: E402
-from pdb_publics import Pdb, PdbError, find_publics, read_pe_info  # noqa: E402
+from pdb_publics import (IMAGE_FILE_MACHINE_AMD64, Pdb,  # noqa: E402
+                         PdbError, find_publics, read_pe_info)
 
 CONFIG_PATH = Path(__file__).resolve().parent / 'config.json'
 
@@ -51,6 +55,11 @@ RECENT_DAYS = 7
 OMAHA_URL = 'https://tools.google.com/service/update2'
 CHROME_APP_ID = '{8A69D345-D564-463C-AFF1-A69D9E530F96}'
 SYMBOL_SERVER = 'https://chromium-browser-symsrv.commondatastorage.googleapis.com'
+SYMBOL_SERVER_LIST_URL = (
+    'https://storage.googleapis.com/storage/v1/b/chromium-browser-symsrv/o'
+    '?prefix=chrome.dll/{timestamp:08X}&fields=items(name)')
+GITILES_TAG_URL = ('https://chromium.googlesource.com/chromium/src/+/refs/'
+                   'tags/{version}?format=JSON')
 USER_AGENT = 'wh-chrome-acrylic-titlebar-symbol-cache'
 
 VERSION_PATTERN = re.compile(r'\d{1,5}(\.\d{1,5}){3}')
@@ -64,8 +73,9 @@ class BuildError(Exception):
 
 
 class NotOffered(BuildError):
-    """Omaha doesn't hand out this build. Version History also lists builds
-    served only to some update cohorts, which a plain request can't get."""
+    """The build can't be found where it is looked for. Omaha doesn't hand
+    out builds of a partial rollout; those are looked for on the symbol
+    server, which may not have them yet."""
 
 
 # Network
@@ -179,16 +189,84 @@ def copy_gunzip(source: BinaryIO, out: BinaryIO) -> None:
         raise BuildError('Truncated gzip stream')
 
 
-def download_pdb(pdb_id: str, path: Path) -> None:
-    # The PDB is stored gzip-encoded. Asking for gzip transfers about a
-    # fifth of the bytes; without it, the server decompresses on the fly.
-    url = f'{SYMBOL_SERVER}/chrome.dll.pdb/{pdb_id}/chrome.dll.pdb'
+def download_from_symbol_server(url: str, path: Path) -> None:
+    # Files are stored gzip-encoded. Asking for gzip transfers about a
+    # fifth to a half of the bytes; without it, the server decompresses on
+    # the fly.
     with _request(url, headers={'Accept-Encoding': 'gzip'}) as response, \
             path.open('wb') as out:
         if response.headers.get('Content-Encoding', '').lower() == 'gzip':
             copy_gunzip(response, out)
         else:
             shutil.copyfileobj(response, out, COPY_CHUNK)
+
+
+def download_pdb(pdb_id: str, path: Path) -> None:
+    download_from_symbol_server(
+        f'{SYMBOL_SERVER}/chrome.dll.pdb/{pdb_id}/chrome.dll.pdb', path)
+
+
+def download_binary(key: str, path: Path) -> None:
+    download_from_symbol_server(
+        f'{SYMBOL_SERVER}/chrome.dll/{key}/chrome.dll', path)
+
+
+# Builds that Omaha doesn't hand out
+#
+# The symbol server also keeps the chrome.dll of every official build, under
+# `chrome.dll/<PE timestamp, 8 hex digits><SizeOfImage, hex>/`. Official
+# builds set the PE timestamp to the commit time of the version's tag plus
+# the patch number in seconds (158.0.8127.107: tag committed 23:13:45, PE
+# timestamp 23:15:32), and the x86, arm64 and x64 builds share it.
+
+
+def tag_commit_time(version: str) -> int:
+    try:
+        with _request(GITILES_TAG_URL.format(version=version)) as response:
+            return parse_tag_commit_time(response.read())
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise NotOffered(f'Chromium has no tag {version}') from e
+        raise
+
+
+def parse_tag_commit_time(body: bytes) -> int:
+    text = body.decode('utf-8')
+    if text.startswith(")]}'"):
+        text = text[4:]
+    when = json.loads(text)['committer']['time']
+    for pattern in ('%a %b %d %H:%M:%S %Y %z', '%a %b %d %H:%M:%S %Y'):
+        try:
+            parsed = datetime.datetime.strptime(when, pattern)
+        except ValueError:
+            continue
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+        return int(parsed.timestamp())
+    raise BuildError(f'Unknown commit time format: {when!r}')
+
+
+def binary_timestamp(version: str, commit_time: int) -> int:
+    return commit_time + int(version.split('.')[3])
+
+
+def symbol_server_binaries(timestamp: int) -> list[tuple[str, int]]:
+    url = SYMBOL_SERVER_LIST_URL.format(timestamp=timestamp)
+    with _request(url) as response:
+        return parse_binary_list(json.load(response), timestamp)
+
+
+def parse_binary_list(data: dict, timestamp: int) -> list[tuple[str, int]]:
+    """The (key, SizeOfImage) of the chrome.dll files with this PE timestamp,
+    largest image first: x64 is larger than x86 and arm64."""
+    binaries = []
+    for item in data.get('items', []):
+        match = re.fullmatch(r'chrome\.dll/([0-9A-F]{8})([0-9a-f]{1,8})/'
+                             r'chrome\.dll', item.get('name', ''))
+        if match and int(match.group(1), 16) == timestamp:
+            binaries.append((match.group(1) + match.group(2),
+                             int(match.group(2), 16)))
+    return sorted(binaries, key=lambda binary: binary[1], reverse=True)
 
 
 # Cache content
@@ -301,6 +379,50 @@ def find_local_pdb(store: Path | None, pdb_id: str) -> Path | None:
     return path if path.exists() else None
 
 
+def dll_from_installer(version: str, ap: str, dll_path: Path, work: Path,
+                       log) -> None:
+    installer = find_installer(ap, version)
+    installer_path = work / f'{version}_installer.exe'
+    log(f'{version}: downloading {installer.size} bytes')
+    download(installer.url, installer_path, installer.sha256, installer.size)
+    try:
+        with installer_path.open('rb') as f:
+            archive = sevenzip.Archive(f, sevenzip.find_archive(f))
+            entry = archive.find(f'Chrome-bin/{version}/chrome.dll')
+            with dll_path.open('wb') as dll_out:
+                archive.extract(entry, dll_out)
+    finally:
+        installer_path.unlink()
+
+
+def dll_from_symbol_server(version: str, dll_path: Path, log) -> None:
+    """Finds the x64 chrome.dll of the version among the files that share its
+    PE timestamp, and checks it: there is no hash to compare it with."""
+    timestamp = binary_timestamp(version, tag_commit_time(version))
+    binaries = symbol_server_binaries(timestamp)
+    if not binaries:
+        raise NotOffered(f'the symbol server has no chrome.dll with PE '
+                         f'timestamp {timestamp:08X}')
+    for key, size_of_image in binaries:
+        log(f'{version}: downloading chrome.dll {key} from the symbol server')
+        download_binary(key, dll_path)
+        with dll_path.open('rb') as f:
+            try:
+                pe = read_pe_info(f)
+            except PdbError:  # A 32-bit image
+                pe = None
+        if (pe and pe.machine == IMAGE_FILE_MACHINE_AMD64 and
+                pe.timestamp == timestamp and
+                pe.size_of_image == size_of_image):
+            if pe.file_version != version:
+                raise BuildError(f'chrome.dll {key} is version '
+                                 f'{pe.file_version}, expected {version}')
+            return
+        log(f'{version}: {key} is not an x64 image')
+    dll_path.unlink(missing_ok=True)
+    raise BuildError(f'no x64 chrome.dll with PE timestamp {timestamp:08X}')
+
+
 def build_one(target: Target, ap: str, names: list[str], namespace: str,
               required: list[str], out: Path, index: dict, work: Path,
               symbol_store: Path | None, comment2: str, log) -> bool:
@@ -312,19 +434,13 @@ def build_one(target: Target, ap: str, names: list[str], namespace: str,
                      namespace, known['added'])
         return True
 
-    log(f'{target.channel} {target.version}: looking up the installer')
-    installer = find_installer(ap, target.version)
-    installer_path = work / f'{target.version}_installer.exe'
-    log(f'{target.version}: downloading {installer.size} bytes')
-    download(installer.url, installer_path, installer.sha256, installer.size)
-
     dll_path = work / f'{target.version}_chrome.dll'
-    with installer_path.open('rb') as f:
-        archive = sevenzip.Archive(f, sevenzip.find_archive(f))
-        entry = archive.find(f'Chrome-bin/{target.version}/chrome.dll')
-        with dll_path.open('wb') as dll_out:
-            archive.extract(entry, dll_out)
-    installer_path.unlink()
+    log(f'{target.channel} {target.version}: looking up the installer')
+    try:
+        dll_from_installer(target.version, ap, dll_path, work, log)
+    except NotOffered as e:
+        log(f'{target.version}: {e}; looking on the symbol server')
+        dll_from_symbol_server(target.version, dll_path, log)
     with dll_path.open('rb') as f:
         pe = read_pe_info(f)
     dll_path.unlink()
@@ -433,8 +549,9 @@ def main(argv: list[str] | None = None) -> int:
                                 index, Path(work), args.symbol_store,
                                 f'gen-{commit}', log)
             except NotOffered as e:
-                # Expected for cohort-only builds; only an explicit
-                # request for the build counts as a failure.
+                # Expected for a partial rollout that the symbol server
+                # doesn't have yet; only an explicit request for the build
+                # counts as a failure.
                 log(f'{target.channel} {target.version}: skipped: {e}')
                 if args.version:
                     ok = False

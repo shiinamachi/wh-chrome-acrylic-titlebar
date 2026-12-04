@@ -19,9 +19,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import build_cache  # noqa: E402
-from build_cache import (BuildError, Installer, cache_content,  # noqa: E402
-                         copy_gunzip, parse_omaha_response,
-                         parse_serving_versions, save_index, symbols_sha256)
+from build_cache import (BuildError, Installer,  # noqa: E402
+                         binary_timestamp, cache_content, copy_gunzip,
+                         parse_binary_list, parse_omaha_response,
+                         parse_serving_versions, parse_tag_commit_time,
+                         save_index, symbols_sha256)
 from test_pdb_publics import (DBI_AGE, GUID, build_pdb, build_pe,  # noqa: E402
                               pub32)
 from mod_symbols import symbols_from_mod_source  # noqa: E402
@@ -59,6 +61,11 @@ def installer_bytes(version: str = VERSION) -> bytes:
 
 CLEAN_RECORDS = pub32('?A@@YAXXZ', 1, 0x100) + pub32('?B@@YAXXZ', 1, 0x200)
 
+# The PE timestamp and SizeOfImage that build_pe writes by default.
+PE_TIMESTAMP = 0x6AF4D8FF
+SIZE_OF_IMAGE = 0x12DC1000
+X64_KEY = f'{PE_TIMESTAMP:08X}{SIZE_OF_IMAGE:x}'
+
 
 class FakeNetwork:
     """Stands in for the network functions of build_cache."""
@@ -68,6 +75,11 @@ class FakeNetwork:
         self.pdb = build_pdb(records)
         self.installer_downloads = 0
         self.pdb_downloads = 0
+        # The symbol server's chrome.dll files with VERSION's PE timestamp.
+        self.binaries = {
+            X64_KEY: build_pe(GUID, DBI_AGE, version=VERSION),
+        }
+        self.binary_downloads: list[str] = []
 
     def serving_versions(self, channel: str) -> list[str]:
         return [VERSION]
@@ -85,14 +97,34 @@ class FakeNetwork:
         self.pdb_downloads += 1
         path.write_bytes(self.pdb)
 
+    def tag_commit_time(self, version: str) -> int:
+        return PE_TIMESTAMP - int(version.split('.')[3])
+
+    def symbol_server_binaries(self, timestamp: int) -> list[tuple[str, int]]:
+        return parse_binary_list(
+            {'items': [{'name': f'chrome.dll/{key}/chrome.dll'}
+                       for key in self.binaries]}, timestamp)
+
+    def download_binary(self, key: str, path: Path) -> None:
+        self.binary_downloads.append(key)
+        path.write_bytes(self.binaries[key])
+
     @contextlib.contextmanager
     def patched(self):
-        with mock.patch.multiple(build_cache,
-                                 serving_versions=self.serving_versions,
-                                 find_installer=self.find_installer,
-                                 download=self.download,
-                                 download_pdb=self.download_pdb):
+        with mock.patch.multiple(
+                build_cache,
+                serving_versions=self.serving_versions,
+                find_installer=self.find_installer,
+                download=self.download,
+                download_pdb=self.download_pdb,
+                tag_commit_time=self.tag_commit_time,
+                symbol_server_binaries=self.symbol_server_binaries,
+                download_binary=self.download_binary):
             yield
+
+
+def not_offered(ap, version):
+    raise build_cache.NotOffered('Omaha does not offer this build')
 
 
 class BuildTest(unittest.TestCase):
@@ -199,16 +231,41 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('add a new namespace', log)
 
+    def test_partial_rollout_comes_from_symbol_server(self):
+        network = FakeNetwork()
+        # An arm64 image with the same timestamp and a larger SizeOfImage is
+        # tried first and passed over.
+        arm64_key = f'{PE_TIMESTAMP:08X}{SIZE_OF_IMAGE + 0x1000:x}'
+        network.binaries[arm64_key] = build_pe(
+            GUID, DBI_AGE, machine=0xAA64, size_of_image=SIZE_OF_IMAGE + 0x1000,
+            version=VERSION)
+        with mock.patch.object(network, 'find_installer', not_offered):
+            code, log = self.run_main(network)
+        self.assertEqual(code, 0, log)
+        self.assertEqual(network.binary_downloads, [arm64_key, X64_KEY])
+        self.assertEqual(network.installer_downloads, 0)
+        self.assertIn(f'{arm64_key} is not an x64 image', log)
+        self.assertTrue(self.cache_file().exists())
+        index = json.loads((self.out / 'index.json').read_text())
+        self.assertEqual(index['builds'][VERSION]['pdbId'], PDB_ID)
+
+    def test_symbol_server_binary_of_another_version_fails(self):
+        network = FakeNetwork()
+        network.binaries[X64_KEY] = build_pe(GUID, DBI_AGE, version='9.9.9.9')
+        with mock.patch.object(network, 'find_installer', not_offered):
+            code, log = self.run_main(network)
+        self.assertEqual(code, 1)
+        self.assertIn('is version 9.9.9.9, expected 1.0.0.1', log)
+        self.assertFalse(self.cache_file().exists())
+
     def test_build_not_offered_is_skipped(self):
         network = FakeNetwork()
-
-        def not_offered(ap, version):
-            raise build_cache.NotOffered('Omaha does not offer this build')
-
+        network.binaries = {}
         with mock.patch.object(network, 'find_installer', not_offered):
             code, log = self.run_main(network)
             self.assertEqual(code, 0, log)
             self.assertIn('skipped', log)
+            self.assertIn('no chrome.dll with PE timestamp', log)
             # Asking for that build explicitly is a failure.
             code, _ = self.run_main(network, '--channel', 'stable',
                                     '--version', VERSION)
@@ -271,6 +328,38 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(
             parse_serving_versions({'releases': [{'version': '1.2.3"/>'}]}),
             [])
+
+    def test_parse_tag_commit_time(self):
+        body = (b")]}'\n" + json.dumps({
+            'committer': {'time': 'Mon Nov 30 23:13:45 2026'},
+        }).encode())
+        self.assertEqual(parse_tag_commit_time(body), 0x6B0E0394 - 107)
+        body = json.dumps({
+            'committer': {'time': 'Tue Dec 01 08:13:45 2026 +0900'},
+        }).encode()
+        self.assertEqual(parse_tag_commit_time(body), 0x6B0E0394 - 107)
+        with self.assertRaises(BuildError):
+            parse_tag_commit_time(b'{"committer": {"time": "yesterday"}}')
+
+    def test_binary_timestamp(self):
+        self.assertEqual(binary_timestamp('158.0.8127.107', 0x6B0E0394 - 107),
+                         0x6B0E0394)
+
+    def test_parse_binary_list(self):
+        data = {'items': [
+            {'name': 'chrome.dll/6B0E03941130e000/chrome.dll'},
+            {'name': 'chrome.dll/6B0E039412fc0000/chrome.dll'},
+            {'name': 'chrome.dll/6B0E039411b91000/chrome.dll'},
+            {'name': 'chrome.dll/6B0E039512fc0000/chrome.dll'},
+            {'name': 'chrome.dll/6B0E039412fc0000/other.dll'},
+            {'name': 'chrome.dll/6b0e039412fc0000/chrome.dll'},
+        ]}
+        self.assertEqual(parse_binary_list(data, 0x6B0E0394), [
+            ('6B0E039412fc0000', 0x12FC0000),
+            ('6B0E039411b91000', 0x11B91000),
+            ('6B0E03941130e000', 0x1130E000),
+        ])
+        self.assertEqual(parse_binary_list({}, 0x6B0E0394), [])
 
     def test_parse_omaha_response(self):
         installer = parse_omaha_response(OMAHA_RESPONSE)
