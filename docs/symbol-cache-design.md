@@ -4,6 +4,8 @@
 
 결정 (2026-12-01): **모드는 Google 심볼 서버에서 PDB를 받지 않습니다.** 주소는 자체 캐시에서만 받고, 폴백은 두지 않습니다.
 
+결정 변경 (2026-12-04): Omaha가 주지 않는 단계 배포 빌드는 **Chromium 심볼 서버의 `chrome.dll`**로 만듭니다(아래 "단계 배포 빌드"). 2026-12-01에는 받아들이기로 했지만, 158.0.8127.107·.91·.38·.88이 각각 Stable 사용자의 약 25%에게 배포됐고, 작성자의 PC도 .107이어서 효과가 나타나지 않았습니다.
+
 결정 변경 (2026-12-03): 상류 메인테이너가 1.1.0 PR(ramensoftware/windhawk-mods#8226)에서 캐시에 없는 빌드를 위해 Chrome 심볼 서버 폴백을 남기라고 요청했습니다. 그래서 **켤 수 있는 폴백(`googleSymbolsFallback`, 기본 꺼짐)**을 둡니다. Brave Acrylic의 `allowBraveSymbolServerFallback`과 같은 방식입니다. 기본 동작에서는 여전히 PDB를 받지 않습니다.
 
 ## 배경과 목표
@@ -37,7 +39,7 @@
 
 ### Chrome 빌드와 심볼 얻기
 
-- **배포 중인 버전:** `https://versionhistory.googleapis.com/v1/chrome/platforms/win64/channels/<stable|extended|beta>/versions/all/releases?filter=endtime=none`. 단계 배포 중에는 여러 버전이 함께 나옵니다(예: Stable 158.0.8127.89와 158.0.8127.37).
+- **배포 중인 버전:** `https://versionhistory.googleapis.com/v1/chrome/platforms/win64/channels/<stable|extended|beta>/versions/all/releases?filter=endtime>(7일 전)`. 단계 배포 중에는 여러 버전이 함께 나옵니다(예: Stable 158.0.8127.89와 158.0.8127.37). `endtime>`는 아직 배포 중인 릴리스도 돌려줍니다. Chrome은 다시 시작할 때까지 이전 빌드로 돌기 때문에, 배포가 끝난 지 7일이 안 된 빌드도 만듭니다(처음에는 `endtime=none`이었습니다).
 - **설치 파일:** Omaha(`POST https://tools.google.com/service/update2`, 프로토콜 3.0, appid `{8A69D345-D564-463C-AFF1-A69D9E530F96}`)
   - `ap="x64-stable-multi-chrome"`: 최신 Stable. `<updatecheck targetversionprefix="158.0.8127.37"/>`로 **정확한 이전 버전도 받을 수 있습니다.**
   - `ap="x64-beta-multi-chrome"`: 최신 Beta(159.0.8154.33).
@@ -47,12 +49,26 @@
     - 155: 158.0.8127.89 100%
     - 156: .37 49.5%, .38 24.75%, .88 24.75%, .90 0.5%, 159.0.8154.33 0.5%, 그리고 비율 0인 159.0.8154.34와 157.0.8103.81
     - `targetversionprefix`로 정확한 버전을 요청해도, 채널(`ap`)을 바꿔도 .38·.88·.90은 `noupdate`였습니다. .37과 159.0.8154.33은 받을 수 있습니다(159.0.8154.33은 Beta 빌드와 같은 PDB ID).
-    - 이런 빌드는 생성기가 건너뛰고 로그에만 남깁니다. 비율 0인 빌드는 아예 보지 않습니다.
+    - 2026-12-04에도 같았습니다. 25%로 배포된 .107·.91도 버전을 지정하면 `noupdate`였습니다.
+    - 버전을 지정하지 않은 업데이트 확인(`version`에 이전 버전)은 약 85%가 `info="bandwidth limit"`인 `noupdate`이고, 나머지는 주 빌드(.108, 99%)만 줬습니다. 약 1,000번 중 0.5% 빌드 .109는 한 번도 나오지 않았습니다. `installsource="ondemandupdate"`는 제한 없이 응답하지만 코호트가 "Stable Installs & Version Pins"로 바뀌어 주 빌드만 줍니다. 그래서 무작위 요청으로 단계 배포 빌드를 모으는 방법은 쓰지 않습니다.
+    - 이런 빌드는 아래 "단계 배포 빌드"처럼 심볼 서버의 `chrome.dll`로 만듭니다. 비율 0인 빌드는 아예 보지 않습니다.
 - **PDB:** `https://chromium-browser-symsrv.commondatastorage.googleapis.com/chrome.dll.pdb/<ID>/chrome.dll.pdb`
   - gzip으로 저장돼 있습니다(전송 1.09 GB, 풀면 약 5.8 GB). Range 요청은 받지 않습니다.
   - 158.0.8127.37의 PDB는 Stable 배포(11-24)보다 먼저(11-12) 올라와 있었습니다.
   - 버킷 목록 조회는 열려 있지만 Canary·Dev·Chromium 빌드가 모두 섞여 있고 버전 정보가 없습니다. 그래서 버전에서 GUID를 알아내려면 설치 파일이 필요합니다.
-  - 같은 버킷에 `chrome.dll/<PE timestamp 8자리><SizeOfImage>/chrome.dll` 바이너리도 있습니다. 키가 빌드 시각 순이라 최근 것만 목록으로 받을 수 있습니다. 다만 최근 21일 동안 547개(하루 약 26개, 아키텍처·구성별)였고, 버전과 아키텍처는 바이너리(gzip 130~230 MB)를 받아야 알 수 있습니다.
+  - 같은 버킷에 `chrome.dll/<PE timestamp 8자리><SizeOfImage>/chrome.dll` 바이너리도 있습니다. 키가 빌드 시각 순이라 최근 것만 목록으로 받을 수 있습니다. 최근 21일 동안 547개(하루 약 26개, 아키텍처·구성별)였고, 바이너리는 gzip으로 130~230 MB입니다.
+
+### 단계 배포 빌드 (2026-12-04 확인)
+
+Omaha가 주지 않는 빌드도 심볼 서버에 `chrome.dll`이 있습니다. 어느 키인지는 버전에서 바로 계산할 수 있습니다.
+
+- **PE timestamp = 그 버전 태그 커밋 시각 + 패치 번호(초).** 태그 커밋 시각은 `https://chromium.googlesource.com/chromium/src/+/refs/tags/<버전>?format=JSON`의 `committer.time`입니다(UTC, 앞에 `)]}'`가 붙습니다).
+  - 158.0.8127.107: 태그 23:13:45 + 107초 = 23:15:32 = `6B0E0394`. .108·.109·.110은 같은 커밋 시각(23:27:17)에 108·109·110초를 더한 `6B0E06C1`·`06C2`·`06C3`입니다.
+  - .37·.38·.88~.91, 159.0.8154.33·.58, 160.0.8195.7에서도 모두 맞았습니다.
+- 그 timestamp로 목록을 조회하면(`https://storage.googleapis.com/storage/v1/b/chromium-browser-symsrv/o?prefix=chrome.dll/<timestamp>`) x86·arm64·x64 세 개가 나옵니다. 확인한 빌드에서는 x64의 SizeOfImage가 가장 컸습니다(158: `1130e000`·`11b91000`·`12fc0000`).
+- `6B0E039412fc0000`을 받아 보니 PDB ID가 작성자 PC의 .107 `chrome.dll`과 같았습니다(`3626FC59C80C5FFA4C4C44205044422E1`). 배포가 끝난 뒤에도 받을 수 있습니다.
+- 생성기는 Omaha가 `noupdate`이면 이 방법으로 바꿉니다. SizeOfImage가 큰 것부터 받아, x64이고 timestamp·SizeOfImage가 키와 같으며 버전 리소스(`VS_FIXEDFILEINFO`)가 요청한 버전과 같은 파일을 씁니다. 버전이 다르면 실패로 표시합니다. 목록에 없으면(아직 올라오지 않음) 건너뛰고 다음 실행에서 다시 봅니다.
+- 설치 파일과 달리 비교할 sha256이 없습니다. HTTPS, gzip CRC, 위 세 가지 확인, 그리고 PDB의 GUID·age 일치로 대신합니다.
 
 ### 상류 선례
 
@@ -63,10 +79,11 @@
 
 ```
 GitHub Actions (main 브랜치, 30분마다 cron + 수동 실행)
-  1. versionhistory에서 Stable·Beta의 배포 중인 버전 목록을 받는다
+  1. versionhistory에서 Stable·Beta의 배포 중이거나 7일 안에 배포가 끝난 버전 목록을 받는다
   2. symbol-cache 브랜치의 index.json에 이미 있는 버전은 건너뛴다
   3. 새 버전마다:
      a. Omaha에서 설치 파일 URL·sha256을 받고, 내려받아 sha256을 확인한다
+        (Omaha가 주지 않는 단계 배포 빌드는 심볼 서버에서 chrome.dll을 받는다)
      b. 설치 파일에서 chrome.dll을 꺼낸다
      c. chrome.dll의 CodeView에서 PDB ID(GUID+age)를 읽는다
      d. 심볼 서버에서 PDB를 받아 풀고, PDB 정보 스트림의 GUID·age가 같은지 확인한다
@@ -158,7 +175,7 @@ Windhawk (사용자 PC)
 
 ## 운영 비용
 
-- 새 빌드 하나에 설치 파일 536 MB와 PDB 1.09 GB를 받고, 디스크는 약 7 GB를 씁니다. `ubuntu-24.04` 러너의 여유 공간(약 14 GB)에 들어갑니다(실측 필요).
+- 새 빌드 하나에 설치 파일 536 MB(단계 배포 빌드는 심볼 서버의 `chrome.dll` 약 145 MB)와 PDB 1.09 GB를 받고, 디스크는 약 7 GB를 씁니다. `ubuntu-24.04` 러너의 여유 공간(약 14 GB)에 들어갑니다(실측 필요).
 - Stable·Beta는 보통 각각 주 1회 안팎이라, 무거운 실행은 주 몇 번입니다. 30분 주기 cron은 새 버전이 없으면 versionhistory 조회만 하고 끝납니다.
 - 공개 저장소라 Actions 비용은 없습니다.
 
@@ -171,7 +188,7 @@ Windhawk (사용자 PC)
 ## 결정할 것
 
 1. **Extended Stable:** 캐시를 만들지 못하면 Extended 사용자는 폴백을 켜야 쓸 수 있습니다. 얻는 방법을 찾을 때까지는 README에 지원하지 않는다고 적습니다.
-2. ~~**코호트 전용 Stable 빌드(.38·.88 등)**~~ 결정 (2026-12-01): **받아들이고 README에 적습니다.** 이 빌드 사용자에게는 모드가 동작하지 않습니다. 실제 사용자 비율은 알 수 없습니다(versionhistory의 비율은 묶음 안의 비율). 검토했던 대안은 심볼 서버의 최근 `chrome.dll` 바이너리를 훑어서 x64 빌드를 모두 만드는 것입니다. Canary·Dev까지 덮을 수 있지만, 바이너리를 하루 수 GB 받아야 하고 대상 빌드마다 PDB 1.1 GB를 받습니다.
+2. ~~**코호트 전용 Stable 빌드(.38·.88 등)**~~ 결정 변경 (2026-12-04): **심볼 서버의 `chrome.dll`로 만듭니다**("단계 배포 빌드"). 버전에서 키를 계산하므로 빌드마다 바이너리 하나(약 145 MB)만 받습니다. 이전 결정 (2026-12-01): 받아들이고 README에 적습니다. 이 빌드 사용자에게는 모드가 동작하지 않습니다. 실제 사용자 비율은 알 수 없습니다(versionhistory의 비율은 묶음 안의 비율). 검토했던 대안은 심볼 서버의 최근 `chrome.dll` 바이너리를 훑어서 x64 빌드를 모두 만드는 것입니다. Canary·Dev까지 덮을 수 있지만, 바이너리를 하루 수 GB 받아야 하고 대상 빌드마다 PDB 1.1 GB를 받습니다.
 
 ## 확인할 것
 
