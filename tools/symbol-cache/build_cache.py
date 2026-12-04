@@ -1,10 +1,11 @@
 """Builds Windhawk online symbol cache files for Chrome builds.
 
-For each Chrome build that is being served (or the one given with
---version), downloads the official installer, takes chrome.dll out of it,
-downloads the matching PDB from Chromium's symbol server, finds the mod's
-symbols and writes `<out>/<namespace>/pdb_<PDB ID>.txt` in the format that
-Windhawk's engine reads. Builds whose file already exists are skipped.
+For each Chrome build that is being served or was served in the last few
+days (or the one given with --version), downloads the official installer,
+takes chrome.dll out of it, downloads the matching PDB from Chromium's symbol
+server, finds the mod's symbols and writes
+`<out>/<namespace>/pdb_<PDB ID>.txt` in the format that Windhawk's engine
+reads. Builds whose file already exists are skipped.
 
 Usage:
     python build_cache.py --mod chrome-acrylic-titlebar.wh.cpp \\
@@ -43,7 +44,10 @@ CONFIG_PATH = Path(__file__).resolve().parent / 'config.json'
 
 VERSION_HISTORY_URL = (
     'https://versionhistory.googleapis.com/v1/chrome/platforms/win64/'
-    'channels/{channel}/versions/all/releases?filter=endtime=none')
+    'channels/{channel}/versions/all/releases?filter=endtime%3E{since}')
+# Builds whose rollout ended this many days ago still get a file: Chrome
+# keeps running the old build until it restarts.
+RECENT_DAYS = 7
 OMAHA_URL = 'https://tools.google.com/service/update2'
 CHROME_APP_ID = '{8A69D345-D564-463C-AFF1-A69D9E530F96}'
 SYMBOL_SERVER = 'https://chromium-browser-symsrv.commondatastorage.googleapis.com'
@@ -78,8 +82,12 @@ def _request(url: str, data: bytes | None = None,
 
 def serving_versions(channel: str) -> list[str]:
     """The versions that a channel is serving now (several while a rollout
-    is in progress)."""
-    with _request(VERSION_HISTORY_URL.format(channel=channel)) as response:
+    is in progress) or served in the last RECENT_DAYS days."""
+    since = (datetime.datetime.now(datetime.timezone.utc) -
+             datetime.timedelta(days=RECENT_DAYS))
+    url = VERSION_HISTORY_URL.format(
+        channel=channel, since=since.strftime('%Y-%m-%dT%H:%M:%SZ'))
+    with _request(url) as response:
         return parse_serving_versions(json.load(response))
 
 
