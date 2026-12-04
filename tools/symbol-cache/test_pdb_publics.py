@@ -189,22 +189,25 @@ class PdbTest(unittest.TestCase):
             open_pdb(b'not a pdb' * 100)
 
 
-def build_pe(guid: uuid.UUID, age: int) -> bytes:
+def build_pe(guid: uuid.UUID, age: int, *, machine: int = 0x8664,
+             timestamp: int = 0x6AF4D8FF, size_of_image: int = 0x12DC1000,
+             version: str | None = None) -> bytes:
     pe = 0x80
     opt_size = 240
     sections = pe + 24 + opt_size
     debug_dir_ptr = 0x200
     codeview_ptr = 0x240
+    resource_ptr = 0x300
     codeview = b'RSDS' + guid.bytes_le + struct.pack('<I', age) + b'x.pdb\x00'
 
     data = bytearray(0x400)
     data[0:2] = b'MZ'
     struct.pack_into('<I', data, 0x3C, pe)
     data[pe:pe + 4] = b'PE\x00\x00'
-    struct.pack_into('<HHI', data, pe + 4, 0x8664, 1, 0x6AF4D8FF)
+    struct.pack_into('<HHI', data, pe + 4, machine, 1, timestamp)
     struct.pack_into('<H', data, pe + 20, opt_size)
     struct.pack_into('<H', data, pe + 24, 0x20B)
-    struct.pack_into('<I', data, pe + 24 + 56, 0x12DC1000)
+    struct.pack_into('<I', data, pe + 24 + 56, size_of_image)
     # Debug data directory: RVA 0x1000 maps to file offset 0x200.
     struct.pack_into('<II', data, pe + 24 + 112 + 6 * 8, 0x1000, 2 * 28)
     struct.pack_into('<8sIIII', data, sections, b'.rdata', 0x200, 0x1000,
@@ -214,6 +217,19 @@ def build_pe(guid: uuid.UUID, age: int) -> bytes:
     struct.pack_into('<IIII', data, debug_dir_ptr + 28 + 12, 2, len(codeview),
                      0x1040, codeview_ptr)
     data[codeview_ptr:codeview_ptr + len(codeview)] = codeview
+    if version is not None:
+        # VS_VERSION_INFO: header (length, value length, type), key, padding
+        # to 32 bits, then VS_FIXEDFILEINFO.
+        parts = [int(p) for p in version.split('.')]
+        key = 'VS_VERSION_INFO\0'.encode('utf-16-le')
+        info = struct.pack('<HHH', 0, 52, 0) + key
+        info += b'\x00' * (-len(info) % 4)
+        info += struct.pack('<III', 0xFEEF04BD, 0x10000,
+                            parts[0] << 16 | parts[1])
+        info += struct.pack('<I', parts[2] << 16 | parts[3])
+        struct.pack_into('<II', data, pe + 24 + 112 + 2 * 8, 0x1100,
+                         len(info))
+        data[resource_ptr:resource_ptr + len(info)] = info
     return bytes(data)
 
 
@@ -224,6 +240,14 @@ class PeTest(unittest.TestCase):
         self.assertEqual(info.pdb_id, 'DE57ACB5DDEEFF094C4C44205044422E1')
         self.assertEqual(info.timestamp, 0x6AF4D8FF)
         self.assertEqual(info.size_of_image, 0x12DC1000)
+        self.assertEqual(info.machine, 0x8664)
+        self.assertIsNone(info.file_version)
+
+    def test_read_pe_file_version(self):
+        info = read_pe_info(io.BytesIO(
+            build_pe(GUID, 1, machine=0xAA64, version='158.0.8127.107')))
+        self.assertEqual(info.machine, 0xAA64)
+        self.assertEqual(info.file_version, '158.0.8127.107')
 
     def test_format_pdb_id_age_is_hex(self):
         self.assertEqual(format_pdb_id(GUID.bytes_le, 26),

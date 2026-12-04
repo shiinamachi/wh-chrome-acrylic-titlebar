@@ -249,28 +249,40 @@ def find_publics(pdb: Pdb, names: list[str]) -> dict[str, SymbolResult]:
     return results
 
 
+IMAGE_FILE_MACHINE_AMD64 = 0x8664
+VS_VERSION_INFO_KEY = 'VS_VERSION_INFO\0'.encode('utf-16-le')
+VS_FIXEDFILEINFO_SIGNATURE = struct.pack('<I', 0xFEEF04BD)
+
+
 @dataclass(frozen=True)
 class PeInfo:
     pdb_id: str
     timestamp: int
     size_of_image: int
+    machine: int = IMAGE_FILE_MACHINE_AMD64
+    # From the VS_VERSION_INFO resource; None if the image has none.
+    file_version: str | None = None
 
 
 def read_pe_info(file: BinaryIO) -> PeInfo:
-    """Reads the CodeView (RSDS) PDB reference of a 64-bit PE image."""
+    """Reads the CodeView (RSDS) PDB reference, the machine and the file
+    version of a 64-bit PE image."""
+    file.seek(0)
     head = file.read(4096)
     if head[:2] != b'MZ':
         raise PdbError('Not a PE file')
     (pe, ) = struct.unpack_from('<I', head, 0x3C)
     if head[pe:pe + 4] != b'PE\x00\x00':
         raise PdbError('Not a PE file')
-    num_sections, timestamp = struct.unpack_from('<HI', head, pe + 6)
+    machine, num_sections, timestamp = struct.unpack_from('<HHI', head, pe + 4)
     (opt_size, ) = struct.unpack_from('<H', head, pe + 20)
     opt = pe + 24
     (magic, ) = struct.unpack_from('<H', head, opt)
     if magic != 0x20B:
         raise PdbError('Not a PE32+ image')
     (size_of_image, ) = struct.unpack_from('<I', head, opt + 56)
+    resource_rva, resource_size = struct.unpack_from('<II', head,
+                                                     opt + 112 + 2 * 8)
     debug_rva, debug_size = struct.unpack_from('<II', head, opt + 112 + 6 * 8)
     sections = []
     for i in range(num_sections):
@@ -285,6 +297,11 @@ def read_pe_info(file: BinaryIO) -> PeInfo:
                 return rva - va + raw_ptr
         raise PdbError(f'RVA {rva:#x} is outside the sections')
 
+    file_version = None
+    if resource_rva and resource_size:
+        file.seek(file_offset(resource_rva))
+        file_version = parse_file_version(file.read(resource_size))
+
     file.seek(file_offset(debug_rva))
     entries = file.read(debug_size)
     for pos in range(0, len(entries) - 27, 28):
@@ -298,8 +315,23 @@ def read_pe_info(file: BinaryIO) -> PeInfo:
             continue
         (age, ) = struct.unpack_from('<I', codeview, 20)
         return PeInfo(format_pdb_id(codeview[4:20], age), timestamp,
-                      size_of_image)
+                      size_of_image, machine, file_version)
     raise PdbError('No CodeView debug entry')
+
+
+def parse_file_version(resources: bytes) -> str | None:
+    """The file version of the VS_FIXEDFILEINFO that follows the
+    VS_VERSION_INFO key in the resource data."""
+    key = resources.find(VS_VERSION_INFO_KEY)
+    if key < 0:
+        return None
+    # The fixed info starts at the next 32-bit boundary after the key.
+    pos = (key + len(VS_VERSION_INFO_KEY) + 3) & ~3
+    if resources[pos:pos + 4] != VS_FIXEDFILEINFO_SIGNATURE:
+        return None
+    major_minor, build_patch = struct.unpack_from('<II', resources, pos + 8)
+    return (f'{major_minor >> 16}.{major_minor & 0xFFFF}.'
+            f'{build_patch >> 16}.{build_patch & 0xFFFF}')
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -336,6 +368,8 @@ def main(argv: list[str] | None = None) -> int:
                 'pdbId': pe.pdb_id,
                 'timestamp': pe.timestamp,
                 'sizeOfImage': pe.size_of_image,
+                'machine': pe.machine,
+                'fileVersion': pe.file_version,
             }
             if pe.pdb_id != pdb.pdb_id:
                 print(f'PDB {pdb.pdb_id} does not match the image '
