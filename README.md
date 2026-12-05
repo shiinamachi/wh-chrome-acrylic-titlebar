@@ -30,8 +30,8 @@ Chrome is running, Windhawk downloads a small file (a few KB) with these
 locations from the mod's
 [symbol cache](https://github.com/shiinamachi/wh-chrome-acrylic-titlebar/tree/symbol-cache)
 on GitHub, once for each Chrome build. The cache is run by the mod's author,
-not by Windhawk or Google. It is made from Google's official Chrome installers
-and debug symbols, and new Chrome releases are usually added within an hour.
+not by Windhawk or Google. It is made from Google's official Chrome builds and
+debug symbols, and new Chrome releases are usually added within an hour.
 
 If the download takes more than 4 seconds, Chrome starts without the effect;
 it's applied the next time you start Chrome.
@@ -42,8 +42,7 @@ Chrome then works as usual, just without the effect. This happens when your
 Chrome build isn't in the cache:
 
 - for a short time after a Chrome update;
-- for the Extended Stable, Dev and Canary channels;
-- for some Stable builds that Google gives only to part of its users.
+- for the Extended Stable, Dev and Canary channels.
 
 To use the mod with these builds, turn on **Download symbols from Google as a
 fallback**. Windhawk then downloads Chrome's full debug symbols from Google
