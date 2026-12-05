@@ -75,14 +75,14 @@ Omaha가 주지 않는 빌드도 심볼 서버에 `chrome.dll`이 있습니다. 
 [Helium](https://github.com/imputnet/helium-windows)은 Chromium 기반 브라우저로, Windows 빌드도 `chrome.exe`·`chrome.dll`이라는 이름을 그대로 씁니다. 그래서 `@include chrome.exe`로 모드가 이미 로드되고, 캐시 키(PDB ID)도 빌드마다 달라 Chrome 파일과 같은 namespace에 함께 둘 수 있습니다.
 
 - **릴리스:** `imputnet/helium-windows`의 GitHub 릴리스. 모두 `prerelease`로 올라왔다가 나중에 바뀝니다(`imputnet/immutable-release`). 릴리스 노트 끝에 그 빌드를 만든 Actions run 주소(`https://github.com/imputnet/helium-windows/actions/runs/<id>`)가 있습니다.
-- **Chromium 기반:** 0.22.7.1은 Chromium 158.0.8127.107입니다(`imputnet/helium`의 `chromium_version.txt`). 0.22.7.1로 만든 캐시 파일에서 모드의 21개 심볼 중 `CustomFloatingCorner::OnPaint`만 없습니다. Helium 패치(`ui/layout/vertical.patch`, `ui/fix-layout-separators.patch`)가 `CustomFloatingCorner`를 쓰는 곳을 모두 지워 함수가 링크되지 않습니다. 그래서 모드는 이 심볼을 선택 사항으로 두고, 없으면 모서리 후킹만 빼고 세로 탭 기능을 켭니다. Helium의 세로 탭 줄도 Chrome처럼 `CustomCornersBackground`(`PaintPath`)로 칠합니다. Helium의 `native-frame-materials` 패치는 macOS에서만 켜집니다. 또 Helium은 가로 탭 줄(`HorizontalTabStripRegionViewOld/New`)에 프레임 색 배경(`ThemedBackground`)을 더하는데(`ui/frame-background.patch`), 모드는 이 배경을 칠하지 않습니다.
+- **Chromium 기반:** 0.22.7.1은 Chromium 158.0.8127.107입니다(`imputnet/helium`의 `chromium_version.txt`). 0.22.7.1로 만든 캐시 파일에서 모드의 21개 심볼 중 `CustomFloatingCorner::OnPaint`만 없습니다. Helium 패치(`ui/layout/vertical.patch`, `ui/fix-layout-separators.patch`)가 `CustomFloatingCorner`를 쓰는 곳을 모두 지워 함수가 링크되지 않습니다. 그래서 모드는 이 심볼을 선택 사항으로 두고, 없으면 모서리 후킹만 빼고 세로 탭 기능을 켭니다. Helium의 세로 탭 줄도 Chrome처럼 `CustomCornersBackground`(`PaintPath`)로 칠합니다. Helium의 `native-frame-materials` 패치는 macOS에서만 켜집니다. Helium 0.22.6.1 PDB에는 1.2.0에서 더한 `CustomCornersBackground::SetUseBackgroundBlur`도 없습니다(쓰는 곳이 없어 링크되지 않음). 그래서 Helium에서는 페이지 위로 펼쳐진 세로 탭이 흐림 없이 반투명하게만 보입니다. 또 Helium은 가로 탭 줄(`HorizontalTabStripRegionViewOld/New`)에 프레임 색 배경(`ThemedBackground`)을 더하는데(`ui/frame-background.patch`), 모드는 이 배경을 칠하지 않습니다.
 - **`chrome.dll`:** 릴리스 파일 `helium_<버전>_x64-windows.zip`(약 205 MB)의 `helium_<버전>_x64-windows/chrome.dll`(압축 약 140 MB). 파일 버전 리소스는 Chromium 버전이 아니라 **Helium 버전**(0.22.7.1)입니다. 설치 파일(`-installer.exe`)도 같은 빌드입니다.
 - **PDB:** 그 run의 아티팩트 `helium-windows-x86_64-symbols`(약 1.5 GB zip, `out/Default`의 `*.pdb`·`*.exe`·`*.dll`)에 `chrome.dll.pdb`가 있습니다. 압축 473 MB, 풀면 1.9 GB로 Chrome PDB(5.8 GB)보다 작습니다. **보관 기간은 4일**입니다.
 - 아티팩트 다운로드는 공개 저장소라도 GitHub 토큰이 있어야 합니다. API(`/actions/artifacts/<id>/zip`)는 302로 Azure Blob의 서명 주소(10분 유효)를 돌려주고, 릴리스 파일은 `release-assets.githubusercontent.com`의 서명 주소(약 30분 유효)로 보냅니다. 둘 다 **Range 요청**을 받아서, zip의 중앙 디렉터리만 읽고 필요한 파일 하나만 받을 수 있습니다. 전체 1.7 GB 대신 약 610 MB를 받습니다.
 
 생성기:
 
-- namespace 설정에 `"helium": true`가 있을 때만 만듭니다. `s2`(1.2.0)부터입니다. 1.1.0(`s1`)은 Helium에서 확인하지 않았으므로 파일을 주지 않습니다.
+- namespace 설정에 `"helium": true`가 있을 때만 만듭니다. `s3`(1.2.0)부터입니다. `s2`는 배포 전에 심볼이 늘어 `s3`로 바꿨고, 어떤 배포도 쓰지 않아 설정에서 지웠습니다. 1.1.0(`s1`)은 Helium에서 확인하지 않았으므로 파일을 주지 않습니다.
 - 7일 안에 게시된 릴리스(초안 제외, prerelease 포함)마다 릴리스 노트에서 run ID를 찾고, 릴리스 zip에서 `chrome.dll`을, 아티팩트에서 `chrome.dll.pdb`를 Range 요청으로 꺼냅니다(`tools/symbol-cache/helium.py`). zip의 CRC-32, `chrome.dll`이 x64이고 파일 버전이 릴리스 버전과 같은지, PDB의 GUID·age가 `chrome.dll`과 같은지 확인합니다. 그 뒤 검증과 파일 쓰기는 Chrome과 같습니다. 파일 주석은 `helium-<버전>`, `index.json`의 채널은 `helium`입니다.
 - 서명 주소가 만료되면(403) 주소를 한 번 다시 받아 이어 읽습니다.
 - 아티팩트가 만료됐거나 없으면 단계 배포 빌드처럼 건너뛰고 로그만 남깁니다. 30분마다 돌기 때문에, 워크플로가 4일 넘게 멈추지 않는 한 놓치지 않습니다.
