@@ -17,6 +17,8 @@ Incognito windows get a darker tint, so you can still tell them apart:
 - Google Chrome, 64-bit. The symbol cache covers the Stable and Beta
   channels; for other channels, see "If the effect doesn't appear" below.
   Tested with Chrome 158.
+- [Helium](https://github.com/imputnet/helium-windows), 64-bit, also works:
+  the symbol cache covers its releases too.
 
 ## Getting started
 
@@ -32,6 +34,8 @@ locations from the mod's
 on GitHub, once for each Chrome build. The cache is run by the mod's author,
 not by Windhawk or Google. It is made from Google's official Chrome builds and
 debug symbols, and new Chrome releases are usually added within an hour.
+Helium builds are made from Helium's GitHub releases and the debug symbols
+its build publishes, and are added the same way.
 
 If the download takes more than 4 seconds, Chrome starts without the effect;
 it's applied the next time you start Chrome.
@@ -41,15 +45,16 @@ it's applied the next time you start Chrome.
 Chrome then works as usual, just without the effect. This happens when your
 Chrome build isn't in the cache:
 
-- for a short time after a Chrome update;
+- for a short time after a Chrome or Helium update;
 - for the Extended Stable, Dev and Canary channels.
 
-To use the mod with these builds, turn on **Download symbols from Google as a
-fallback**. Windhawk then downloads Chrome's full debug symbols from Google
-when the cache doesn't have your build: about 1.1 GB, taking about 6 GB on
-disk for each Chrome version. Chrome starts without the effect until the
-download is done, which can take several minutes; the effect is applied the
-next time you start Chrome after that.
+To use the mod with these Chrome builds, turn on **Download symbols from
+Google as a fallback**. Windhawk then downloads Chrome's full debug symbols
+from Google when the cache doesn't have your build: about 1.1 GB, taking about
+6 GB on disk for each Chrome version. Chrome starts without the effect until
+the download is done, which can take several minutes; the effect is applied
+the next time you start Chrome after that. Google doesn't have Helium's
+symbols, so for Helium, wait until its build is added to the cache.
 
 After a failed attempt, Windhawk waits up to 4 hours before trying again. To
 try again right away, disable and enable the mod in Windhawk, then restart

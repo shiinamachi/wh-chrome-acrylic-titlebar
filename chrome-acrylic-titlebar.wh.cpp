@@ -33,6 +33,8 @@ Incognito windows get a darker tint, so you can still tell them apart:
 - Google Chrome, 64-bit. The symbol cache covers the Stable and Beta
   channels; for other channels, see "If the effect doesn't appear" below.
   Tested with Chrome 158.
+- [Helium](https://github.com/imputnet/helium-windows), 64-bit, also works:
+  the symbol cache covers its releases too.
 
 ## Getting started
 
@@ -48,6 +50,8 @@ locations from the mod's
 on GitHub, once for each Chrome build. The cache is run by the mod's author,
 not by Windhawk or Google. It is made from Google's official Chrome builds and
 debug symbols, and new Chrome releases are usually added within an hour.
+Helium builds are made from Helium's GitHub releases and the debug symbols
+its build publishes, and are added the same way.
 
 If the download takes more than 4 seconds, Chrome starts without the effect;
 it's applied the next time you start Chrome.
@@ -57,15 +61,16 @@ it's applied the next time you start Chrome.
 Chrome then works as usual, just without the effect. This happens when your
 Chrome build isn't in the cache:
 
-- for a short time after a Chrome update;
+- for a short time after a Chrome or Helium update;
 - for the Extended Stable, Dev and Canary channels.
 
-To use the mod with these builds, turn on **Download symbols from Google as a
-fallback**. Windhawk then downloads Chrome's full debug symbols from Google
-when the cache doesn't have your build: about 1.1 GB, taking about 6 GB on
-disk for each Chrome version. Chrome starts without the effect until the
-download is done, which can take several minutes; the effect is applied the
-next time you start Chrome after that.
+To use the mod with these Chrome builds, turn on **Download symbols from
+Google as a fallback**. Windhawk then downloads Chrome's full debug symbols
+from Google when the cache doesn't have your build: about 1.1 GB, taking about
+6 GB on disk for each Chrome version. Chrome starts without the effect until
+the download is done, which can take several minutes; the effect is applied
+the next time you start Chrome after that. Google doesn't have Helium's
+symbols, so for Helium, wait until its build is added to the cache.
 
 After a failed attempt, Windhawk waits up to 4 hours before trying again. To
 try again right away, disable and enable the mod in Windhawk, then restart
@@ -528,6 +533,7 @@ enum class ViewRole {
     kOmniboxIcon,
     kToolbarDivider,
     kVerticalTabStrip,
+    kTabStripRegion,
 };
 
 ViewRole GetViewRole(void* view) {
@@ -545,6 +551,11 @@ ViewRole GetViewRole(void* view) {
     }
     if (cls == "VerticalTabStripRegionView") {
         return ViewRole::kVerticalTabStrip;
+    }
+    // Helium gives the horizontal tab strip a frame-colored background;
+    // Chrome's has none.
+    if (cls == "HorizontalTabStripRegionViewNew" || cls == "HorizontalTabStripRegionViewOld") {
+        return ViewRole::kTabStripRegion;
     }
     if (cls == "OmniboxViewViews") {
         return ViewRole::kOmniboxText;
@@ -575,10 +586,13 @@ void OnPaintBackground_Hook(void* view, void* canvas) {
     const bool controls = g_colorsReady.load(std::memory_order_acquire) &&
                           g_translucentControls.load(std::memory_order_relaxed);
     const bool verticalTabs = g_verticalTabsAvailable.load(std::memory_order_acquire);
-    if (view && canvas && (toolbar || controls || verticalTabs) &&
-        g_toolbarAvailable.load(std::memory_order_acquire) &&
+    if (view && canvas && g_toolbarAvailable.load(std::memory_order_acquire) &&
         g_active.load(std::memory_order_acquire)) {
         const ViewRole role = GetViewRole(view);
+        if (role == ViewRole::kTabStripRegion) {
+            // Like the frame behind it, it isn't painted.
+            return;
+        }
         if (verticalTabs && role == ViewRole::kVerticalTabStrip) {
             // The strip paints on its own layer; leaving out its fill lets the
             // frame (and its incognito tint) show through. Its edge line stays.
@@ -1147,6 +1161,7 @@ bool ResolveAddresses(HMODULE module, void** result) {
         {{L"?PaintPath@CustomCorners@@IEBAXPEAVCanvas@gfx@@AEBVSkPath@@UColorChoiceWithAlpha@1@_N@Z"},
          &address[kPaintPath], nullptr, true},
         // public: virtual void CustomFloatingCorner::OnPaint(gfx::Canvas*)
+        // Helium removed these corners, so its chrome.dll doesn't have it.
         {{L"?OnPaint@CustomFloatingCorner@@UEAAXPEAVCanvas@gfx@@@Z"},
          &address[kFloatingCornerOnPaint], nullptr, true},
         // public: gfx::Rect views::View::GetLocalBounds() const
@@ -1232,17 +1247,18 @@ bool InstallChromeHooks() {
             OnPaintBackground_Hook, &g_origOnPaintBackground));
     }
     // Vertical tabs also need the background hook above, for the strip itself.
-    if (g_toolbarAvailable.load() && address[kPaintPath] &&
-        address[kFloatingCornerOnPaint] && address[kGetLocalBounds] &&
+    // The floating corners are optional: Helium doesn't have them.
+    if (g_toolbarAvailable.load() && address[kPaintPath] && address[kGetLocalBounds] &&
         address[kGetPreferredSize]) {
         g_getLocalBounds = reinterpret_cast<GetLocalBounds_t>(address[kGetLocalBounds]);
         g_getPreferredSize = reinterpret_cast<GetPreferredSize_t>(address[kGetPreferredSize]);
         if (HasExpectedColorChoiceLayout(g_lookup.module, address[kPaintPath]) &&
             WindhawkUtils::SetFunctionHook(reinterpret_cast<PaintPath_t>(address[kPaintPath]),
                                            PaintPath_Hook, &g_origPaintPath) &&
-            WindhawkUtils::SetFunctionHook(
-                reinterpret_cast<Paint_t>(address[kFloatingCornerOnPaint]),
-                FloatingCornerOnPaint_Hook, &g_origFloatingCornerOnPaint)) {
+            (!address[kFloatingCornerOnPaint] ||
+             WindhawkUtils::SetFunctionHook(
+                 reinterpret_cast<Paint_t>(address[kFloatingCornerOnPaint]),
+                 FloatingCornerOnPaint_Hook, &g_origFloatingCornerOnPaint))) {
             g_verticalTabsAvailable.store(true, std::memory_order_release);
         } else {
             Wh_Log(L"Vertical tab strip hooks unavailable");
