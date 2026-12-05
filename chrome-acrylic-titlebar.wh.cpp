@@ -177,7 +177,9 @@ waits until the download finishes.
 
 - With vertical tabs, the effect shows behind the tab strip on the side of the
   window too. When the collapsed strip expands over the page while you point
-  at it, it keeps its solid background so the page doesn't show through.
+  at it, the effect can't show through the page, so the strip becomes
+  translucent over a blurred view of the page instead. In Helium, the page
+  isn't blurred.
 - When a Chrome window isn't focused, Windows shows the backdrop as a plain
   color. It returns when you click the window.
 - The tint follows the Windows light or dark mode.
@@ -257,7 +259,7 @@ constexpr DWORD kSymbolWaitMs = 4000;
 // ResolveAddresses; a new list gets a new one, so older mod versions keep theirs.
 constexpr wchar_t kSymbolCacheUrl[] =
     L"https://raw.githubusercontent.com/shiinamachi/wh-chrome-acrylic-titlebar/"
-    L"symbol-cache/s2";
+    L"symbol-cache/s3";
 // Chromium's symbol server, used only when the fallback setting is on.
 constexpr wchar_t kChromeSymbolServer[] =
     L"https://chromium-browser-symsrv.commondatastorage.googleapis.com";
@@ -285,6 +287,8 @@ enum Slot : unsigned {
     kFloatingCornerOnPaint,
     kGetLocalBounds,
     kGetPreferredSize,
+    kCornersBackgroundPaint,
+    kSetUseBackgroundBlur,
     kSlotCount,
 };
 
@@ -301,6 +305,8 @@ struct NativeClassName {
 };
 using Transparent_t = bool (*)(const void* host);
 using Paint_t = void (*)(void* view, void* canvas);
+using BackgroundPaint_t = void (*)(const void* background, void* canvas, void* view);
+using SetUseBackgroundBlur_t = void (*)(void* background, bool use);
 using GetClassName_t = NativeClassName* (*)(const void* view, NativeClassName* out);
 using DrawColor_t = void (*)(void* canvas, unsigned int color, int mode);
 using TabFill_t = bool (*)(const void* delegate);
@@ -385,10 +391,20 @@ PaintPath_t g_origPaintPath = nullptr;
 Paint_t g_origFloatingCornerOnPaint = nullptr;
 GetLocalBounds_t g_getLocalBounds = nullptr;
 GetPreferredSize_t g_getPreferredSize = nullptr;
+BackgroundPaint_t g_origCornersBackgroundPaint = nullptr;
+SetUseBackgroundBlur_t g_setUseBackgroundBlur = nullptr;
 thread_local unsigned t_tabPaintDepth = 0;
 // Set while the vertical tab strip or one of its corners paints, so that their
 // frame-colored fills are left out.
 thread_local unsigned t_themeFillDepth = 0;
+// Set while the vertical tab strip paints expanded over the page, so that its
+// frame-colored fill is made translucent.
+thread_local unsigned t_flyoverFillDepth = 0;
+// While the vertical tab strip paints its background: -1 otherwise, 1 if it
+// should blur the page behind it, 0 if not.
+thread_local int t_stripBlur = -1;
+// Opacity of the vertical tab strip's fill while it expands over the page.
+constexpr float kFlyoverFillOpacity = 0.8f;
 
 // Chrome colors to restyle, resolved by name at startup.
 // kScaleAlpha keeps the RGB, so the light or dark theme still applies, and
@@ -596,10 +612,16 @@ void OnPaintBackground_Hook(void* view, void* canvas) {
         if (verticalTabs && role == ViewRole::kVerticalTabStrip) {
             // The strip paints on its own layer; leaving out its fill lets the
             // frame (and its incognito tint) show through. Its edge line stays.
-            const bool fill = IsVerticalTabStripOverContents(view);
-            t_themeFillDepth += !fill;
+            // Expanded over the page, there is no backdrop behind it: blur the
+            // page instead (where Chrome can) and make the fill translucent.
+            const bool overContents = IsVerticalTabStripOverContents(view);
+            unsigned& depth = overContents ? t_flyoverFillDepth : t_themeFillDepth;
+            const int previousBlur = t_stripBlur;
+            t_stripBlur = overContents;
+            ++depth;
             g_origOnPaintBackground(view, canvas);
-            t_themeFillDepth -= !fill;
+            --depth;
+            t_stripBlur = previousBlur;
             return;
         }
         if (toolbar && role == ViewRole::kToolbarRow) {
@@ -684,16 +706,37 @@ void DrawRoundRect_Hook(void* canvas, const void* rect, float radius, const void
 // drawn separately.
 void PaintPath_Hook(const void* corners, void* canvas, const void* path,
                     const NativeColorChoice* color, bool antiAlias) {
-    if (t_themeFillDepth && color && g_active.load(std::memory_order_acquire)) {
-        if (color->index == kColorChoiceFrameTheme) {
-            return;
-        }
-        if (color->index == kColorChoiceToolbarTheme &&
-            g_toolbar.load(std::memory_order_relaxed)) {
+    if ((t_themeFillDepth || t_flyoverFillDepth) && color &&
+        g_active.load(std::memory_order_acquire)) {
+        if (t_themeFillDepth) {
+            if (color->index == kColorChoiceFrameTheme) {
+                return;
+            }
+            if (color->index == kColorChoiceToolbarTheme &&
+                g_toolbar.load(std::memory_order_relaxed)) {
+                return;
+            }
+        } else if (color->index == kColorChoiceFrameTheme &&
+                   color->opacity > kFlyoverFillOpacity) {
+            NativeColorChoice translucent = *color;
+            translucent.opacity = kFlyoverFillOpacity;
+            g_origPaintPath(corners, canvas, path, &translucent, antiAlias);
             return;
         }
     }
     g_origPaintPath(corners, canvas, path, color, antiAlias);
+}
+
+// Paints a CustomCornersBackground. For the vertical tab strip, turn the blur
+// of the page behind it on while it expands over the page, and off otherwise.
+// Chrome only does this in its glass mode, which Windows doesn't have. The
+// call returns early when nothing changes.
+void CornersBackgroundPaint_Hook(const void* background, void* canvas, void* view) {
+    if (t_stripBlur >= 0 && g_setUseBackgroundBlur && background &&
+        g_active.load(std::memory_order_acquire)) {
+        g_setUseBackgroundBlur(const_cast<void*>(background), t_stripBlur == 1);
+    }
+    g_origCornersBackgroundPaint(background, canvas, view);
 }
 
 // The small curved pieces that round the corners between the vertical tab
@@ -705,26 +748,32 @@ void FloatingCornerOnPaint_Hook(void* view, void* canvas) {
     --t_themeFillDepth;
 }
 
-// PaintPath reads the variant index of its color argument with
-// `cmp byte ptr [r9+4], 1` (the two theme alternatives come first). Finding it
-// checks the argument layout that PaintPath_Hook relies on.
+// PaintPath reads the opacity of its color argument with
+// `movss xmm0, dword ptr [r9+8]` and the variant index with
+// `cmp byte ptr [r9+4], 1` (the two theme alternatives come first). Finding
+// both checks the argument layout that PaintPath_Hook relies on.
 bool HasExpectedColorChoiceLayout(HMODULE module, const void* paintPath) {
     const auto* base = reinterpret_cast<const unsigned char*>(module);
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
     constexpr size_t kScanBytes = 0x80;
+    constexpr unsigned char kOpacityLoad[] = {0xF3, 0x41, 0x0F, 0x10, 0x41, 0x08};
     constexpr unsigned char kIndexCheck[] = {0x41, 0x80, 0x79, 0x04, 0x01};
     const auto* code = static_cast<const unsigned char*>(paintPath);
     if (code < base ||
         static_cast<size_t>(code - base) > nt->OptionalHeader.SizeOfImage - kScanBytes) {
         return false;
     }
-    for (size_t i = 0; i + sizeof(kIndexCheck) <= kScanBytes; ++i) {
-        if (std::memcmp(code + i, kIndexCheck, sizeof(kIndexCheck)) == 0) {
-            return true;
+    const auto contains = [code](const unsigned char* bytes, size_t size) {
+        for (size_t i = 0; i + size <= kScanBytes; ++i) {
+            if (std::memcmp(code + i, bytes, size) == 0) {
+                return true;
+            }
         }
-    }
-    return false;
+        return false;
+    };
+    return contains(kOpacityLoad, sizeof(kOpacityLoad)) &&
+           contains(kIndexCheck, sizeof(kIndexCheck));
 }
 
 // ChromeColorIdName() binary-searches a sorted {ColorId, const char*} table.
@@ -1170,6 +1219,14 @@ bool ResolveAddresses(HMODULE module, void** result) {
         // public: gfx::Size views::View::GetPreferredSize(const views::SizeBounds&) const
         {{L"?GetPreferredSize@View@views@@QEBA?AVSize@gfx@@AEBVSizeBounds@2@@Z"},
          &address[kGetPreferredSize], nullptr, true},
+        // public: virtual void CustomCornersBackground::Paint(gfx::Canvas*,
+        //     views::View*) const
+        {{L"?Paint@CustomCornersBackground@@UEBAXPEAVCanvas@gfx@@PEAVView@views@@@Z"},
+         &address[kCornersBackgroundPaint], nullptr, true},
+        // public: void CustomCornersBackground::SetUseBackgroundBlur(bool)
+        // Helium doesn't have it, so its expanded strip isn't blurred.
+        {{L"?SetUseBackgroundBlur@CustomCornersBackground@@QEAAX_N@Z"},
+         &address[kSetUseBackgroundBlur], nullptr, true},
     };
     static_assert(std::size(chromeDllHooks) == kSlotCount);
     WH_HOOK_SYMBOLS_OPTIONS options{};
@@ -1260,6 +1317,17 @@ bool InstallChromeHooks() {
                  reinterpret_cast<Paint_t>(address[kFloatingCornerOnPaint]),
                  FloatingCornerOnPaint_Hook, &g_origFloatingCornerOnPaint))) {
             g_verticalTabsAvailable.store(true, std::memory_order_release);
+            // Optional: without it, the expanded strip is only translucent.
+            if (address[kCornersBackgroundPaint] && address[kSetUseBackgroundBlur]) {
+                g_setUseBackgroundBlur =
+                    reinterpret_cast<SetUseBackgroundBlur_t>(address[kSetUseBackgroundBlur]);
+                if (!WindhawkUtils::SetFunctionHook(
+                        reinterpret_cast<BackgroundPaint_t>(address[kCornersBackgroundPaint]),
+                        CornersBackgroundPaint_Hook, &g_origCornersBackgroundPaint)) {
+                    g_setUseBackgroundBlur = nullptr;
+                    Wh_Log(L"Vertical tab strip blur unavailable");
+                }
+            }
         } else {
             Wh_Log(L"Vertical tab strip hooks unavailable");
         }

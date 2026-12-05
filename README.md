@@ -161,7 +161,9 @@ waits until the download finishes.
 
 - With vertical tabs, the effect shows behind the tab strip on the side of the
   window too. When the collapsed strip expands over the page while you point
-  at it, it keeps its solid background so the page doesn't show through.
+  at it, the effect can't show through the page, so the strip becomes
+  translucent over a blurred view of the page instead. In Helium, the page
+  isn't blurred.
 - When a Chrome window isn't focused, Windows shows the backdrop as a plain
   color. It returns when you click the window.
 - The tint follows the Windows light or dark mode.
