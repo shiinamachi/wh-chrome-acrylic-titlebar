@@ -1,5 +1,25 @@
 {
   "builds": {
+    "0.22.6.1": {
+      "pdbId": "7A2071F27BCDDCB44C4C44205044422E1",
+      "channels": [
+        "helium"
+      ],
+      "namespaces": [
+        "s2"
+      ],
+      "added": "2026-12-05"
+    },
+    "0.22.7.1": {
+      "pdbId": "251ED2D61EB935324C4C44205044422E1",
+      "channels": [
+        "helium"
+      ],
+      "namespaces": [
+        "s2"
+      ],
+      "added": "2026-12-05"
+    },
     "158.0.8127.37": {
       "pdbId": "DE57ACB5DDEEFF094C4C44205044422E1",
       "channels": [
