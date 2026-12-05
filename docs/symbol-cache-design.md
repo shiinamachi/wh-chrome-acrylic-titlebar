@@ -70,6 +70,26 @@ Omaha가 주지 않는 빌드도 심볼 서버에 `chrome.dll`이 있습니다. 
 - 생성기는 Omaha가 `noupdate`이면 이 방법으로 바꿉니다. SizeOfImage가 큰 것부터 받아, x64이고 timestamp·SizeOfImage가 키와 같으며 버전 리소스(`VS_FIXEDFILEINFO`)가 요청한 버전과 같은 파일을 씁니다. 버전이 다르면 실패로 표시합니다. 목록에 없으면(아직 올라오지 않음) 건너뛰고 다음 실행에서 다시 봅니다.
 - 설치 파일과 달리 비교할 sha256이 없습니다. HTTPS, gzip CRC, 위 세 가지 확인, 그리고 PDB의 GUID·age 일치로 대신합니다.
 
+### Helium (2026-12-05 확인, 이슈 #1)
+
+[Helium](https://github.com/imputnet/helium-windows)은 Chromium 기반 브라우저로, Windows 빌드도 `chrome.exe`·`chrome.dll`이라는 이름을 그대로 씁니다. 그래서 `@include chrome.exe`로 모드가 이미 로드되고, 캐시 키(PDB ID)도 빌드마다 달라 Chrome 파일과 같은 namespace에 함께 둘 수 있습니다.
+
+- **릴리스:** `imputnet/helium-windows`의 GitHub 릴리스. 모두 `prerelease`로 올라왔다가 나중에 바뀝니다(`imputnet/immutable-release`). 릴리스 노트 끝에 그 빌드를 만든 Actions run 주소(`https://github.com/imputnet/helium-windows/actions/runs/<id>`)가 있습니다.
+- **Chromium 기반:** 0.22.7.1은 Chromium 158.0.8127.107입니다(`imputnet/helium`의 `chromium_version.txt`). 0.22.7.1로 만든 캐시 파일에서 모드의 21개 심볼 중 `CustomFloatingCorner::OnPaint`만 없습니다. Helium 패치(`ui/layout/vertical.patch`, `ui/fix-layout-separators.patch`)가 `CustomFloatingCorner`를 쓰는 곳을 모두 지워 함수가 링크되지 않습니다. 그래서 모드는 이 심볼을 선택 사항으로 두고, 없으면 모서리 후킹만 빼고 세로 탭 기능을 켭니다. Helium의 세로 탭 줄도 Chrome처럼 `CustomCornersBackground`(`PaintPath`)로 칠합니다. Helium의 `native-frame-materials` 패치는 macOS에서만 켜집니다. 또 Helium은 가로 탭 줄(`HorizontalTabStripRegionViewOld/New`)에 프레임 색 배경(`ThemedBackground`)을 더하는데(`ui/frame-background.patch`), 모드는 이 배경을 칠하지 않습니다.
+- **`chrome.dll`:** 릴리스 파일 `helium_<버전>_x64-windows.zip`(약 205 MB)의 `helium_<버전>_x64-windows/chrome.dll`(압축 약 140 MB). 파일 버전 리소스는 Chromium 버전이 아니라 **Helium 버전**(0.22.7.1)입니다. 설치 파일(`-installer.exe`)도 같은 빌드입니다.
+- **PDB:** 그 run의 아티팩트 `helium-windows-x86_64-symbols`(약 1.5 GB zip, `out/Default`의 `*.pdb`·`*.exe`·`*.dll`)에 `chrome.dll.pdb`가 있습니다. 압축 473 MB, 풀면 1.9 GB로 Chrome PDB(5.8 GB)보다 작습니다. **보관 기간은 4일**입니다.
+- 아티팩트 다운로드는 공개 저장소라도 GitHub 토큰이 있어야 합니다. API(`/actions/artifacts/<id>/zip`)는 302로 Azure Blob의 서명 주소(10분 유효)를 돌려주고, 릴리스 파일은 `release-assets.githubusercontent.com`의 서명 주소(약 30분 유효)로 보냅니다. 둘 다 **Range 요청**을 받아서, zip의 중앙 디렉터리만 읽고 필요한 파일 하나만 받을 수 있습니다. 전체 1.7 GB 대신 약 610 MB를 받습니다.
+
+생성기:
+
+- namespace 설정에 `"helium": true`가 있을 때만 만듭니다. `s2`(1.2.0)부터입니다. 1.1.0(`s1`)은 Helium에서 확인하지 않았으므로 파일을 주지 않습니다.
+- 7일 안에 게시된 릴리스(초안 제외, prerelease 포함)마다 릴리스 노트에서 run ID를 찾고, 릴리스 zip에서 `chrome.dll`을, 아티팩트에서 `chrome.dll.pdb`를 Range 요청으로 꺼냅니다(`tools/symbol-cache/helium.py`). zip의 CRC-32, `chrome.dll`이 x64이고 파일 버전이 릴리스 버전과 같은지, PDB의 GUID·age가 `chrome.dll`과 같은지 확인합니다. 그 뒤 검증과 파일 쓰기는 Chrome과 같습니다. 파일 주석은 `helium-<버전>`, `index.json`의 채널은 `helium`입니다.
+- 서명 주소가 만료되면(403) 주소를 한 번 다시 받아 이어 읽습니다.
+- 아티팩트가 만료됐거나 없으면 단계 배포 빌드처럼 건너뛰고 로그만 남깁니다. 30분마다 돌기 때문에, 워크플로가 4일 넘게 멈추지 않는 한 놓치지 않습니다.
+- 릴리스 노트에 run 주소가 없거나 x64 zip이 없으면 실패로 표시합니다. 릴리스 형식이 바뀐 것이라 확인이 필요합니다.
+- 워크플로는 `GITHUB_TOKEN`(Actions 토큰)을 넘깁니다.
+- 신뢰: Helium 빌드는 Helium 저장소의 Actions가 만든 파일입니다. 주소는 그 PDB에서 계산하므로, 캐시를 믿는 범위가 Chrome의 Google 공식 빌드에서 Helium의 릴리스와 Actions 아티팩트까지 넓어집니다.
+
 ### 상류 선례
 
 - `brave-acrylic`이 같은 구조를 씁니다. Brave의 `chrome.dll`용으로 작성자가 호스팅하는 캐시(`https://raw.githubusercontent.com/bardelyne/brave-acrylic/symbol-cache/<namespace>`)를 `onlineCacheUrl`로 지정하고, GitHub Actions로 새 Brave 버전마다 캐시 파일을 만듭니다. README에 "author-hosted cache, not an official Windhawk service"라고 밝히고, PDB 폴백은 기본으로 꺼 둡니다.
@@ -205,6 +225,7 @@ Windhawk (사용자 PC)
    - 이 PDB는 PDB 정보 스트림의 age가 2, DBI age가 1입니다. `chrome.dll`의 CodeView age와 심볼 서버 ID는 **DBI age**(1)와 맞으므로, ID 비교에는 DBI age를 씁니다.
 3. 404 응답을 `raw.githubusercontent.com`이 얼마나 캐시하는지(배포 직후 지연에 영향).
 4. ~~`extract_mod_symbols.py`가 이 모드 파일에서 17개 심볼을 그대로 뽑는지.~~ 쓰지 않기로 함("namespace" 참고).
+5. Actions의 `GITHUB_TOKEN`으로 다른 저장소(`imputnet/helium-windows`)의 공개 아티팩트를 받을 수 있는지. 로컬에서는 사용자 토큰으로만 확인했습니다. 안 되면 `actions: read` 권한의 fine-grained 토큰을 저장소 secret으로 넣어야 합니다.
 
 ## 구현 순서
 

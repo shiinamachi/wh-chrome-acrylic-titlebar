@@ -5,7 +5,7 @@
 ## 프로젝트
 
 - 이름: `wh-chrome-acrylic-titlebar`
-- 내용: Google Chrome의 탭 줄과 주소창 줄 뒤에 Windows 11 Acrylic 배경이 보이게 하는 Windhawk 모드 (`chrome-acrylic-titlebar`)
+- 내용: Google Chrome의 탭 줄과 주소창 줄 뒤에 Windows 11 Acrylic 배경이 보이게 하는 Windhawk 모드 (`chrome-acrylic-titlebar`). 같은 `chrome.exe`·`chrome.dll` 이름을 쓰는 [Helium](https://github.com/imputnet/helium-windows)도 지원합니다.
 - 라이선스: MIT (`LICENSE` 참고)
 
 ## 저장소 구성
@@ -120,7 +120,7 @@ docs: update installation guide
 3. **검증하기**
    - 기준 커밋의 파일로 "검증"의 세 가지를 모두 통과해야 합니다. 상류 검사 스크립트는 요청 시점의 상류 `main`에서 새로 받아 씁니다. 실제 Chrome 확인을 아직 하지 않은 변경이 있으면 사용자에게 알리고 진행 여부를 묻습니다.
    - README와 안내문이 같은지도 확인합니다.
-   - 기준 커밋의 `kSymbolCacheUrl` namespace에 현재 Stable·Beta 빌드의 캐시 파일이 `symbol-cache` 브랜치에 있는지, 최근 `Symbol cache` 워크플로가 성공했는지 확인합니다("심볼 캐시").
+   - 기준 커밋의 `kSymbolCacheUrl` namespace에 현재 Stable·Beta 빌드와 Helium 최신 릴리스의 캐시 파일이 `symbol-cache` 브랜치에 있는지, 최근 `Symbol cache` 워크플로가 성공했는지 확인합니다("심볼 캐시").
 
 4. **fork에 배포 커밋 올리기**
    - fork의 `main`이 상류보다 뒤처져 있으면 먼저 동기화합니다. 상류에 워크플로 파일 변경이 있으면 `gh` 토큰에 `workflow` 권한이 필요하니, 사용자에게 GitHub의 "Sync fork" 버튼이나 `gh auth refresh -s workflow`를 요청합니다.
@@ -169,8 +169,9 @@ Chrome은 창에 Mica 배경을 지정하지만 탭 줄과 주소창 줄을 불�
 | 배경 효과 | `DwmSetWindowAttribute`(`DWMWA_SYSTEMBACKDROP_TYPE`) | 표시한 창의 Mica 요청을 설정한 효과(기본 Acrylic)로 바꿉니다. |
 | 제목 표시줄 | `BrowserFrameViewWin::OnPaint` | 칠하지 않습니다. 처음 그릴 때 그 창의 HWND(`views::HWNDForView`)를 브라우저 창으로 표시하고 배경 효과를 바꿉니다. 이 함수는 브라우저 창 프레임만 거치므로 다른 Chrome 창은 표시되지 않습니다. 시크릿 창이면 어두운 틴트를 칠하고 HWND에 시크릿 표시를 남깁니다(`BrowserFrameView::GetBrowserView` → `BrowserView::GetProfile` → `Profile::IsIncognitoProfile`, `views::HWNDForView`). |
 | 비활성 탭 | `BrowserTabStripController::InitFromModel` 직후 `TabStrip::SetIsGlassFrame(true)` | macOS의 유리 프레임처럼 비활성 탭이 배경을 칠하지 않게 합니다. Windows에는 이 상태를 켜는 `GlassFrameService`가 없습니다. 새 `TabView` 경로에 대비해 `TabStyleViewDelegateImpl::ShouldPaintTabBackgroundColor`도 `false`를 돌려줍니다. |
+| 가로 탭 줄(Helium) | `views::View::OnPaintBackground` | 클래스 이름이 `HorizontalTabStripRegionViewNew`, `HorizontalTabStripRegionViewOld`면 배경을 건너뜁니다. Helium은 이 뷰에 프레임 색 `ThemedBackground`를 더합니다(`ui/frame-background.patch`). Chrome의 이 뷰에는 배경이 없어 영향이 없습니다. |
 | 주소창 줄 | `views::View::OnPaintBackground` | 클래스 이름이 `ToolbarView`, `BookmarkBarView`, `TopContainerView`면 `kClear`로 지우고 시크릿 창이면 틴트를 다시 칠합니다(아래에 Chrome이 칠한 불투명한 층이 있어서, 칠하지 않기만으로는 투명해지지 않습니다). `OmniboxViewViews`, `LocationIconView`, `ToolbarDivider`는 배경을 건너뜁니다. |
-| 세로 탭 줄 | `views::View::OnPaintBackground`(`VerticalTabStripRegionView`), `CustomFloatingCorner::OnPaint` 동안 `CustomCorners::PaintPath` | 세로 탭 줄은 자기 레이어에 `CustomCornersBackground`로 프레임 색을 칠하고, 탭 줄과 주소창 줄·페이지 사이의 둥근 모서리 조각(`CustomFloatingCorner`)도 프레임 색이나 툴바 색으로 칠합니다. 이들을 칠하는 동안에만 `PaintPath`의 채우기 중 `FrameTheme`(variant 0)과, 투명 툴바 설정이면 `ToolbarTheme`(variant 1)을 건너뜁니다. 테두리 선은 `DrawPath`로 따로 그려서 남습니다. `ColorChoiceWithAlpha`는 12바이트라 포인터로 넘어오고, variant 번호는 +4 바이트입니다. 후킹 전에 `PaintPath` 앞부분에 `cmp byte ptr [r9+4], 1`이 있는지 확인합니다. 접힌 세로 탭이 마우스를 올려 페이지 위로 펼쳐질 때(또는 탭 정리 패널을 보일 때)는 실제 너비(`GetLocalBounds`)가 선호 너비(`GetPreferredSize`)보다 커지므로, 그때는 원래대로 칠합니다. 세로 탭에서는 창 단추 뒤가 `ToolbarView` 바깥의 `TopContainerView` 영역이라, 위 주소창 줄 처리로 투명해집니다. macOS의 glass 모드는 Windows에서 쓸 수 없어 쓰지 않습니다. |
+| 세로 탭 줄 | `views::View::OnPaintBackground`(`VerticalTabStripRegionView`), `CustomFloatingCorner::OnPaint` 동안 `CustomCorners::PaintPath` | 세로 탭 줄은 자기 레이어에 `CustomCornersBackground`로 프레임 색을 칠하고, 탭 줄과 주소창 줄·페이지 사이의 둥근 모서리 조각(`CustomFloatingCorner`)도 프레임 색이나 툴바 색으로 칠합니다. 이들을 칠하는 동안에만 `PaintPath`의 채우기 중 `FrameTheme`(variant 0)과, 투명 툴바 설정이면 `ToolbarTheme`(variant 1)을 건너뜁니다. 테두리 선은 `DrawPath`로 따로 그려서 남습니다. `ColorChoiceWithAlpha`는 12바이트라 포인터로 넘어오고, variant 번호는 +4 바이트입니다. 후킹 전에 `PaintPath` 앞부분에 `cmp byte ptr [r9+4], 1`이 있는지 확인합니다. 접힌 세로 탭이 마우스를 올려 페이지 위로 펼쳐질 때(또는 탭 정리 패널을 보일 때)는 실제 너비(`GetLocalBounds`)가 선호 너비(`GetPreferredSize`)보다 커지므로, 그때는 원래대로 칠합니다. 세로 탭에서는 창 단추 뒤가 `ToolbarView` 바깥의 `TopContainerView` 영역이라, 위 주소창 줄 처리로 투명해집니다. macOS의 glass 모드는 Windows에서 쓸 수 없어 쓰지 않습니다. Helium은 `CustomFloatingCorner`를 모두 지워 그 심볼이 없으므로, 모서리 후킹은 심볼이 있을 때만 넣습니다. |
 | 색 | `ui::ColorProvider::GetColor` | 주소창(`kColorLocationBarBackground*`)은 알파만 낮추고, 활성 탭(`kColorTabBackgroundActiveFrame*`)과 시크릿 칩(`kColorAvatarButtonHighlightIncognito`)은 어두운 테마에서 흰색 반투명 강조로, 탭 줄 버튼 배경(`kColorNewTabButton*Background*`, `kColorTabSearchButtonBackground`)은 투명하게 합니다. 색 ID는 `ChromeColorIdName`의 `{ID, 이름}` 표에서 이름으로 찾습니다. |
 | 활성 탭 모양 | `HorizontalTabStyleViews::GetPath` | `PathType::kActiveTab`(0) 요청에 `kHighlight`(3)를 돌려줘, 주소창 줄과 이어지는 폴더 모양 대신 둥근 모양으로 그립니다. |
 | 탭 구분선 | `HorizontalTabStyleViews::PaintTab` 동안 `gfx::Canvas::DrawRoundRect` | 탭 그리기에서 이 함수는 구분선에만 쓰이므로 건너뜁니다. 구분선 색은 Chrome이 알파를 덮어써서 색으로는 숨길 수 없습니다. |
@@ -185,8 +186,9 @@ Chrome은 창에 Mica 배경을 지정하지만 탭 줄과 주소창 줄을 불�
 모드는 기본 설정에서 Chrome PDB를 받지 않습니다. Windhawk가 로컬 캐시 다음으로 `onlineCacheUrl`(`kSymbolCacheUrl`)의 `<namespace>/pdb_<PDB ID>.txt`를 받아 주소를 얻습니다. `symbolServer`는 빈 문자열이라 Symbols 폴더에 이미 있는 PDB만 씁니다. 사용자가 폴백 설정(`googleSymbolsFallback`, 기본 꺼짐)을 켜면 `symbolServer`가 Chromium 심볼 서버가 되어, 캐시에 없는 빌드의 PDB를 받습니다(상류 메인테이너 요청). 받은 주소는 모두 `chrome.dll`의 실행 가능한 섹션 안에 있어야 하고, 하나라도 아니면 Chrome을 건드리지 않습니다. 설계와 확인한 사실은 `docs/symbol-cache-design.md`에 있습니다.
 
 - **생성:** `.github/workflows/symbol-cache.yml`이 30분마다 versionhistory에서 Stable·Beta의 배포 중이거나 7일 안에 배포가 끝난 빌드를 찾아, Omaha 설치 파일의 `chrome.dll`과 Chromium 심볼 서버의 PDB로 캐시 파일을 만들고 `symbol-cache` 브랜치에 커밋합니다. Omaha가 주지 않는 단계 배포 빌드는 심볼 서버의 `chrome.dll`을 씁니다. 키(PE timestamp)는 버전 태그의 커밋 시각에 패치 번호(초)를 더해 계산합니다. 도구는 `tools/symbol-cache/`에 있고 표준 라이브러리만 씁니다.
+- **Helium:** 같은 워크플로가 `helium` 채널로, 7일 안에 게시된 `imputnet/helium-windows` 릴리스마다 릴리스 zip의 `chrome.dll`과 릴리스 노트가 가리키는 Actions run의 심볼 아티팩트(보관 4일)의 `chrome.dll.pdb`를 Range 요청으로 꺼내 같은 namespace에 캐시 파일을 만듭니다(`tools/symbol-cache/helium.py`). 아티팩트를 받으려면 `GITHUB_TOKEN`이 필요합니다. `config.json`에서 `"helium": true`인 namespace(`s2`부터)만 만듭니다. Helium의 `chrome.dll` 파일 버전은 Chromium 버전이 아니라 Helium 버전입니다. 새 namespace를 만들 때 Helium 지원을 이어 가려면 `"helium": true`를 함께 적습니다.
 - **올리지 않는 경우:** 한 심볼이 여러 주소에 있거나, 실행 코드 밖에 있거나, 다른 공개 심볼과 주소를 공유(ICF)하면 그 빌드의 파일을 만들지 않고 워크플로를 실패시킵니다. 필수 심볼이 없으면 파일은 만들고 실패로 표시합니다. 실패 알림이 오면 그 Chrome 빌드에 맞춰 모드를 고칠지 판단합니다.
-- **지원하지 못하는 빌드:** Extended Stable, Dev, Canary. 단계 배포 빌드는 심볼 서버에 `chrome.dll`이 올라오기 전까지 건너뛰고 로그에만 남깁니다.
+- **지원하지 못하는 빌드:** Extended Stable, Dev, Canary. 단계 배포 빌드는 심볼 서버에 `chrome.dll`이 올라오기 전까지 건너뛰고 로그에만 남깁니다. Helium은 심볼 아티팩트가 만료된 릴리스를 건너뜁니다. Google 폴백은 Helium에 쓸 수 없습니다.
 - **namespace:** 캐시 파일은 모드가 요청하는 심볼 목록과 정확히 맞아야 합니다. 그래서 `chromeDllHooks`의 심볼을 추가·삭제·변경하면 다음을 같은 커밋에서 합니다.
   1. `tools/symbol-cache/config.json`의 `namespaces` 끝에 새 namespace(`s2`…)를 넣고, 새 심볼 목록 해시와 필수 심볼을 적습니다.
   2. 직전 namespace에는 그 목록을 쓰는 마지막 배포 태그를 `modRef`로 적어, 아직 업데이트하지 않은 사용자의 파일도 계속 만들어지게 합니다. 오래된 namespace는 지원을 끝낼 때 지웁니다.
