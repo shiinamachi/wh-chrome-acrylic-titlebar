@@ -225,7 +225,7 @@ Windhawk (사용자 PC)
    - 이 PDB는 PDB 정보 스트림의 age가 2, DBI age가 1입니다. `chrome.dll`의 CodeView age와 심볼 서버 ID는 **DBI age**(1)와 맞으므로, ID 비교에는 DBI age를 씁니다.
 3. 404 응답을 `raw.githubusercontent.com`이 얼마나 캐시하는지(배포 직후 지연에 영향).
 4. ~~`extract_mod_symbols.py`가 이 모드 파일에서 17개 심볼을 그대로 뽑는지.~~ 쓰지 않기로 함("namespace" 참고).
-5. Actions의 `GITHUB_TOKEN`으로 다른 저장소(`imputnet/helium-windows`)의 공개 아티팩트를 받을 수 있는지. 로컬에서는 사용자 토큰으로만 확인했습니다. 안 되면 `actions: read` 권한의 fine-grained 토큰을 저장소 secret으로 넣어야 합니다.
+5. ~~Actions의 `GITHUB_TOKEN`으로 다른 저장소(`imputnet/helium-windows`)의 공개 아티팩트를 받을 수 있는지.~~ 받을 수 있습니다. 2026-12-05 실행(run 47535467531)에서 Helium 0.22.7.1·0.22.6.1 파일을 만들었고, 빌드마다 약 3분 걸렸습니다.
 
 ## 구현 순서
 
