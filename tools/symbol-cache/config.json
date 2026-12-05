@@ -3,6 +3,13 @@
     "stable": "x64-stable-multi-chrome",
     "beta": "x64-beta-multi-chrome"
   },
+  "helium": {
+    "repo": "imputnet/helium-windows",
+    "asset": "helium_{version}_x64-windows.zip",
+    "dllInAsset": "helium_{version}_x64-windows/chrome.dll",
+    "symbolsArtifact": "helium-windows-x86_64-symbols",
+    "pdbInArtifact": "chrome.dll.pdb"
+  },
   "namespaces": {
     "s1": {
       "modRef": "v1.1.0",
@@ -19,7 +26,8 @@
         "?ShouldWindowContentsBeTransparent@BrowserDesktopWindowTreeHostWin@@EEBA_NXZ",
         "?OnPaint@BrowserFrameViewWin@@MEAAXPEAVCanvas@gfx@@@Z",
         "?HWNDForView@views@@YAPEAUHWND__@@PEBVView@1@@Z"
-      ]
+      ],
+      "helium": true
     }
   }
 }

@@ -9,10 +9,14 @@ reads. Builds whose file already exists are skipped. For a build that the
 update server doesn't hand out (a partial rollout), chrome.dll comes from
 Chromium's symbol server instead.
 
+Namespaces with `"helium": true` also get the Helium for Windows releases of
+the last few days (channel `helium`; see helium.py). Those need a GitHub token
+in GITHUB_TOKEN.
+
 Usage:
     python build_cache.py --mod chrome-acrylic-titlebar.wh.cpp \\
         --namespace s1 --out <cache checkout> [--version 158.0.8127.37 \\
-        --channel stable] [--symbol-store DIR] [--work DIR] [--keep]
+        --channel stable] [--symbol-store DIR] [--work DIR]
 
 Exits with 1 if any build failed or has a problem that needs a look; the
 files of the other builds are still written.
@@ -32,6 +36,7 @@ import tempfile
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ElementTree
+import zipfile
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,6 +44,7 @@ from typing import BinaryIO, Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import helium  # noqa: E402
 import sevenzip  # noqa: E402
 from mod_symbols import symbols_from_mod_source  # noqa: E402
 from pdb_publics import (IMAGE_FILE_MACHINE_AMD64, Pdb,  # noqa: E402
@@ -61,6 +67,7 @@ SYMBOL_SERVER_LIST_URL = (
 GITILES_TAG_URL = ('https://chromium.googlesource.com/chromium/src/+/refs/'
                    'tags/{version}?format=JSON')
 USER_AGENT = 'wh-chrome-acrylic-titlebar-symbol-cache'
+HELIUM_CHANNEL = 'helium'
 
 VERSION_PATTERN = re.compile(r'\d{1,5}(\.\d{1,5}){3}')
 CACHE_SEPARATOR = '#'
@@ -427,13 +434,8 @@ def build_one(target: Target, ap: str, names: list[str], namespace: str,
               required: list[str], out: Path, index: dict, work: Path,
               symbol_store: Path | None, comment2: str, log) -> bool:
     """Returns False if the build has a problem."""
-    known = index['builds'].get(target.version)
-    if known and (out / namespace / f'pdb_{known["pdbId"]}.txt').exists():
-        log(f'{target.channel} {target.version}: already done')
-        record_build(index, target.version, target.channel, known['pdbId'],
-                     namespace, known['added'])
+    if already_done(target, namespace, out, index, log):
         return True
-
     dll_path = work / f'{target.version}_chrome.dll'
     log(f'{target.channel} {target.version}: looking up the installer')
     try:
@@ -441,6 +443,61 @@ def build_one(target: Target, ap: str, names: list[str], namespace: str,
     except NotOffered as e:
         log(f'{target.version}: {e}; looking on the symbol server')
         dll_from_symbol_server(target.version, dll_path, log)
+    return build_from_dll(target, 'chrome', dll_path, download_pdb, names,
+                          namespace, required, out, index, work, symbol_store,
+                          comment2, log)
+
+
+def build_helium(target: Target, config: helium.HeliumConfig, token: str,
+                 release: helium.HeliumRelease | None, names: list[str],
+                 namespace: str, required: list[str], out: Path, index: dict,
+                 work: Path, symbol_store: Path | None, comment2: str,
+                 log) -> bool:
+    """Builds a Helium release: chrome.dll from the release's zip, the PDB
+    from the symbols artifact of the run that built it."""
+    if already_done(target, namespace, out, index, log):
+        return True
+    if release is None:
+        release = helium.release(config, token, target.version)
+    dll_path = work / f'helium-{target.version}_chrome.dll'
+    log(f'helium {target.version}: downloading chrome.dll')
+    helium.download_dll(config, release, dll_path)
+    with dll_path.open('rb') as f:
+        pe = read_pe_info(f)
+    # Helium stamps its own version on chrome.dll.
+    if pe.machine != IMAGE_FILE_MACHINE_AMD64 or \
+            pe.file_version != target.version:
+        dll_path.unlink()
+        raise BuildError(f'Helium {target.version}: chrome.dll is not the x64 '
+                         f'build of this version ({pe.file_version})')
+
+    def fetch_pdb(pdb_id: str, path: Path) -> None:
+        log(f'helium {target.version}: from run {release.run_id}')
+        helium.download_pdb(config, token, release, path)
+
+    return build_from_dll(target, 'helium', dll_path, fetch_pdb, names,
+                          namespace, required, out, index, work, symbol_store,
+                          comment2, log)
+
+
+def already_done(target: Target, namespace: str, out: Path, index: dict,
+                 log) -> bool:
+    known = index['builds'].get(target.version)
+    if known and (out / namespace / f'pdb_{known["pdbId"]}.txt').exists():
+        log(f'{target.channel} {target.version}: already done')
+        record_build(index, target.version, target.channel, known['pdbId'],
+                     namespace, known['added'])
+        return True
+    return False
+
+
+def build_from_dll(target: Target, product: str, dll_path: Path, fetch_pdb,
+                   names: list[str], namespace: str, required: list[str],
+                   out: Path, index: dict, work: Path,
+                   symbol_store: Path | None, comment2: str, log) -> bool:
+    """Writes the cache file for a downloaded chrome.dll, which is removed.
+    `fetch_pdb(pdb_id, path)` downloads the PDB unless the symbol store has
+    it. Returns False if the build has a problem."""
     with dll_path.open('rb') as f:
         pe = read_pe_info(f)
     dll_path.unlink()
@@ -459,7 +516,7 @@ def build_one(target: Target, ap: str, names: list[str], namespace: str,
     if downloaded:
         pdb_path = work / f'{pe.pdb_id}.pdb'
         log(f'{target.version}: downloading the PDB')
-        download_pdb(pe.pdb_id, pdb_path)
+        fetch_pdb(pe.pdb_id, pdb_path)
 
     try:
         with pdb_path.open('rb') as f:
@@ -481,7 +538,7 @@ def build_one(target: Target, ap: str, names: list[str], namespace: str,
         return False
 
     write_atomic(cache_path,
-                 cache_content(f'chrome-{target.version}', comment2,
+                 cache_content(f'{product}-{target.version}', comment2,
                                check.addresses))
     record_build(index, target.version, target.channel, pe.pdb_id, namespace,
                  today)
@@ -521,11 +578,25 @@ def main(argv: list[str] | None = None) -> int:
         log(f'Required symbols are not in the mod: {missing_required}')
         return 1
 
-    channels = args.channel or list(config['channels'])
-    unknown = [c for c in channels if c not in config['channels']]
+    helium_config = None
+    if namespace_config.get('helium'):
+        helium_config = helium.HeliumConfig.from_json(config['helium'])
+    available = list(config['channels'])
+    if helium_config:
+        available.append(HELIUM_CHANNEL)
+    channels = args.channel or available
+    unknown = [c for c in channels if c not in available]
     if unknown:
         log(f'Unknown channels: {unknown}')
         return 1
+    token = os.environ.get('GITHUB_TOKEN', '')
+    if HELIUM_CHANNEL in channels and not token:
+        log('Helium builds need a GitHub token in GITHUB_TOKEN')
+        return 1
+
+    ok = True
+    # Helium releases by version; None for one that is looked up by version.
+    helium_releases: dict[str, helium.HeliumRelease | None] = {}
     if args.version:
         if not VERSION_PATTERN.fullmatch(args.version):
             log(f'Not a Chrome version: {args.version}')
@@ -534,29 +605,49 @@ def main(argv: list[str] | None = None) -> int:
             log('--version needs exactly one --channel')
             return 1
         targets = [Target(channels[0], args.version)]
+        helium_releases[args.version] = None
     else:
-        targets = [Target(c, v) for c in channels for v in serving_versions(c)]
+        targets = [Target(c, v) for c in channels if c != HELIUM_CHANNEL
+                   for v in serving_versions(c)]
+        if HELIUM_CHANNEL in channels:
+            since = (datetime.datetime.now(datetime.timezone.utc) -
+                     datetime.timedelta(days=RECENT_DAYS))
+            try:
+                for release in helium.recent_releases(helium_config, token,
+                                                      since):
+                    helium_releases[release.version] = release
+                    targets.append(Target(HELIUM_CHANNEL, release.version))
+            except (helium.HeliumError, OSError, ValueError) as e:
+                log(f'helium: could not list releases: {e}')
+                ok = False
 
     commit = os.environ.get('GITHUB_SHA', '')[:7] or 'local'
     index_path = args.out / 'index.json'
     index = load_index(index_path)
-    ok = True
     with tempfile.TemporaryDirectory(dir=args.work) as work:
         for target in targets:
             try:
-                ok &= build_one(target, config['channels'][target.channel],
-                                names, args.namespace, required, args.out,
-                                index, Path(work), args.symbol_store,
-                                f'gen-{commit}', log)
-            except NotOffered as e:
+                if target.channel == HELIUM_CHANNEL:
+                    ok &= build_helium(target, helium_config, token,
+                                       helium_releases[target.version], names,
+                                       args.namespace, required, args.out,
+                                       index, Path(work), args.symbol_store,
+                                       f'gen-{commit}', log)
+                else:
+                    ok &= build_one(target, config['channels'][target.channel],
+                                    names, args.namespace, required, args.out,
+                                    index, Path(work), args.symbol_store,
+                                    f'gen-{commit}', log)
+            except (NotOffered, helium.HeliumNotAvailable) as e:
                 # Expected for a partial rollout that the symbol server
-                # doesn't have yet; only an explicit request for the build
-                # counts as a failure.
+                # doesn't have yet, or a Helium build whose symbols expired;
+                # only an explicit request for the build counts as a failure.
                 log(f'{target.channel} {target.version}: skipped: {e}')
                 if args.version:
                     ok = False
-            except (BuildError, sevenzip.SevenZipError, PdbError, OSError,
-                    ElementTree.ParseError, ValueError) as e:
+            except (BuildError, helium.HeliumError, sevenzip.SevenZipError,
+                    PdbError, OSError, ElementTree.ParseError, ValueError,
+                    zipfile.BadZipFile) as e:
                 log(f'{target.channel} {target.version}: failed: {e}')
                 ok = False
             save_index(index_path, index)

@@ -106,8 +106,9 @@ def build_msf(streams: list[bytes]) -> bytes:
         for i in range(num_blocks))
 
 
-def build_pdb(records: bytes, omap: bool = False) -> bytes:
-    info = struct.pack('<III', 20000404, 0x12345678, 7) + GUID.bytes_le
+def build_pdb(records: bytes, omap: bool = False,
+              guid: uuid.UUID = GUID) -> bytes:
+    info = struct.pack('<III', 20000404, 0x12345678, 7) + guid.bytes_le
     streams = [
         b'',  # 0: old directory
         info,  # 1: PDB info

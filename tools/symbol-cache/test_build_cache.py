@@ -13,12 +13,14 @@ import re
 import sys
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import build_cache  # noqa: E402
+import helium  # noqa: E402
 from build_cache import (BuildError, Installer,  # noqa: E402
                          binary_timestamp, cache_content, copy_gunzip,
                          parse_binary_list, parse_omaha_response,
@@ -289,6 +291,171 @@ class BuildTest(unittest.TestCase):
         code, log = self.run_main(network)
         self.assertEqual(code, 1)
         self.assertIn('not in the archive', log)
+
+
+HELIUM_VERSION = '0.22.7.1'
+HELIUM_GUID = uuid.UUID('11111111-2222-3333-4444-555555555555')
+HELIUM_PDB_ID = '11111111222233334444555555555555' + format(DBI_AGE, 'X')
+HELIUM_CONFIG = {
+    'repo': 'imputnet/helium-windows',
+    'asset': 'helium_{version}_x64-windows.zip',
+    'dllInAsset': 'helium_{version}_x64-windows/chrome.dll',
+    'symbolsArtifact': 'helium-windows-x86_64-symbols',
+    'pdbInArtifact': 'chrome.dll.pdb',
+}
+
+
+class FakeHelium:
+    """Stands in for the network functions of helium.py."""
+
+    def __init__(self, network: FakeNetwork):
+        self.network = network
+        self.dll = build_pe(GUID, DBI_AGE, version=HELIUM_VERSION)
+        self.releases = [helium.HeliumRelease(
+            HELIUM_VERSION, 47399449666, 'https://github.com/x.zip')]
+        self.pdb_downloads = 0
+        self.expired = False
+
+    def recent_releases(self, config, token, since):
+        assert token == 'token'
+        return self.releases
+
+    def release(self, config, token, version):
+        for release in self.releases:
+            if release.version == version:
+                return release
+        raise helium.HeliumNotAvailable(f'Helium has no release {version}')
+
+    def download_dll(self, config, release, path):
+        path.write_bytes(self.dll)
+
+    def download_pdb(self, config, token, release, path):
+        if self.expired:
+            raise helium.HeliumNotAvailable('the symbols artifact expired')
+        self.pdb_downloads += 1
+        path.write_bytes(self.network.pdb)
+
+    @contextlib.contextmanager
+    def patched(self):
+        with mock.patch.multiple(
+                helium,
+                recent_releases=self.recent_releases,
+                release=self.release,
+                download_dll=self.download_dll,
+                download_pdb=self.download_pdb):
+            yield
+
+
+class HeliumBuildTest(unittest.TestCase):
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.out = self.tmp / 'out'
+        self.mod = self.tmp / 'mod.wh.cpp'
+        self.mod.write_text(MOD_SOURCE, encoding='utf-8')
+        self.write_config(helium_enabled=True)
+        patcher = mock.patch.dict(os.environ, {'GITHUB_SHA': '',
+                                               'GITHUB_TOKEN': 'token'})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.network = FakeNetwork()
+        self.helium = FakeHelium(self.network)
+
+    def write_config(self, helium_enabled: bool):
+        namespace = {'symbolsSha256': symbols_sha256(NAMES),
+                     'required': ['?A@@YAXXZ']}
+        if helium_enabled:
+            namespace['helium'] = True
+        config = self.tmp / 'config.json'
+        config.write_text(json.dumps({
+            'channels': {'stable': 'x64-stable-multi-chrome'},
+            'helium': HELIUM_CONFIG,
+            'namespaces': {'t1': namespace},
+        }), encoding='utf-8')
+        patcher = mock.patch.object(build_cache, 'CONFIG_PATH', config)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_main(self, *extra: str) -> tuple[int, str]:
+        out = io.StringIO()
+        with self.network.patched(), self.helium.patched(), \
+                contextlib.redirect_stdout(out):
+            code = build_cache.main([
+                '--mod', str(self.mod), '--namespace', 't1', '--out',
+                str(self.out), '--work', str(self.tmp), *extra
+            ])
+        return code, out.getvalue()
+
+    def test_builds_helium_release(self):
+        # Chrome and Helium builds with different PDBs.
+        self.helium.dll = build_pe(HELIUM_GUID, DBI_AGE,
+                                   version=HELIUM_VERSION)
+        self.network.pdb = build_pdb(CLEAN_RECORDS)
+        helium_pdb = build_pdb(CLEAN_RECORDS, guid=HELIUM_GUID)
+
+        def download_pdb(config, token, release, path):
+            path.write_bytes(helium_pdb)
+
+        self.helium.download_pdb = download_pdb
+        code, log = self.run_main()
+        self.assertEqual(code, 0, log)
+        path = self.out / 't1' / f'pdb_{HELIUM_PDB_ID}.txt'
+        self.assertTrue(path.read_text().startswith(
+            f'1#helium-{HELIUM_VERSION}#gen-local#?A@@YAXXZ#'))
+        index = json.loads((self.out / 'index.json').read_text())
+        self.assertEqual(index['builds'][HELIUM_VERSION]['channels'],
+                         ['helium'])
+        self.assertEqual(index['builds'][VERSION]['channels'], ['stable'])
+
+    def test_skips_known_release(self):
+        self.run_main('--channel', 'helium')
+        self.helium.pdb_downloads = 0
+        code, log = self.run_main('--channel', 'helium')
+        self.assertEqual(code, 0, log)
+        self.assertIn('helium 0.22.7.1: already done', log)
+
+    def test_expired_symbols_are_skipped(self):
+        self.helium.expired = True
+        code, log = self.run_main('--channel', 'helium')
+        self.assertEqual(code, 0, log)
+        self.assertIn('skipped: the symbols artifact expired', log)
+        code, log = self.run_main('--channel', 'helium',
+                                  '--version', HELIUM_VERSION)
+        self.assertEqual(code, 1, log)
+
+    def test_dll_of_another_version_fails(self):
+        self.helium.dll = build_pe(GUID, DBI_AGE, version='158.0.8127.108')
+        code, log = self.run_main('--channel', 'helium')
+        self.assertEqual(code, 1)
+        self.assertIn('not the x64 build of this version (158.0.8127.108)',
+                      log)
+        self.assertEqual(self.helium.pdb_downloads, 0)
+
+    def test_single_release(self):
+        self.helium.dll = build_pe(GUID, DBI_AGE, version='0.22.1.1')
+        self.helium.releases.append(helium.HeliumRelease(
+            '0.22.1.1', 1, 'https://github.com/old.zip'))
+        code, log = self.run_main('--channel', 'helium',
+                                  '--version', '0.22.1.1')
+        self.assertEqual(code, 0, log)
+        self.assertIn('helium 0.22.1.1: from run 1', log)
+
+    def test_needs_token(self):
+        with mock.patch.dict(os.environ, {'GITHUB_TOKEN': ''}):
+            code, log = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn('GITHUB_TOKEN', log)
+
+    def test_namespace_without_helium(self):
+        self.write_config(helium_enabled=False)
+        code, log = self.run_main()
+        self.assertEqual(code, 0, log)
+        self.assertNotIn('helium', log)
+        code, log = self.run_main('--channel', 'helium')
+        self.assertEqual(code, 1)
+        self.assertIn('Unknown channels', log)
 
 
 class ModTest(unittest.TestCase):
