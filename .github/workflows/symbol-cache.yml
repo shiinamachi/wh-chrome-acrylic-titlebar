@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: Channel (stable or beta). Leave empty for all.
+        description: Channel (stable, beta or helium). Leave empty for all.
         required: false
         default: ''
       version:
@@ -51,6 +51,9 @@ jobs:
         env:
           CHANNEL: ${{ inputs.channel }}
           VERSION: ${{ inputs.version }}
+          # Helium's symbols are an Actions artifact of imputnet/helium-windows;
+          # downloading one needs a token even for a public repository.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           df -h "$RUNNER_TEMP"
@@ -58,6 +61,8 @@ jobs:
           status=0
           for ns in $(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["namespaces"]))' "$config"); do
             ref=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["namespaces"][sys.argv[2]].get("modRef", ""))' "$config" "$ns")
+            helium=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["namespaces"][sys.argv[2]].get("helium", False))' "$config" "$ns")
+            if [ "$CHANNEL" = helium ] && [ "$helium" != True ]; then continue; fi
             mod=chrome-acrylic-titlebar.wh.cpp
             if [ -n "$ref" ]; then
               mod="$RUNNER_TEMP/mod-$ns.wh.cpp"
@@ -108,7 +113,7 @@ jobs:
             exit 0
           fi
           # Only index.json may have changed, so an empty list is fine.
-          versions=$(git diff --cached --name-only -- '*/pdb_*.txt' | xargs -r -n1 head -c 200 | { grep -o 'chrome-[0-9.]*' || true; } | sort -uV | tr '\n' ' ')
+          versions=$(git diff --cached --name-only -- '*/pdb_*.txt' | xargs -r -n1 head -c 200 | { grep -oE '(chrome|helium)-[0-9.]+' || true; } | sort -uV | tr '\n' ' ')
           git config user.name 'github-actions[bot]'
           git config user.email '41898299+github-actions[bot]@users.noreply.github.com'
           git commit -q -m "Update symbol cache: ${versions:-index}" -m "Source: ${GITHUB_REPOSITORY}@${GITHUB_SHA}"
