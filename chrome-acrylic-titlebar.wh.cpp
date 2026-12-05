@@ -108,7 +108,8 @@ highlighted. Applies to windows opened after the change.
 Default: on
 
 Extends the effect to the row with the address bar and to the bookmarks bar.
-Turn it off to keep that row solid. Applies right away.
+With vertical tabs, this includes the space around the minimize, maximize and
+close buttons. Turn it off to keep that row solid. Applies right away.
 
 ### Translucent controls
 
@@ -170,6 +171,9 @@ waits until the download finishes.
 
 ## Good to know
 
+- With vertical tabs, the effect shows behind the tab strip on the side of the
+  window too. When the collapsed strip expands over the page while you point
+  at it, it keeps its solid background so the page doesn't show through.
 - When a Chrome window isn't focused, Windows shows the backdrop as a plain
   color. It returns when you click the window.
 - The tint follows the Windows light or dark mode.
@@ -200,7 +204,7 @@ bardelyne (MIT), which also showed the way for an author-hosted symbol cache.
   $description: Tabs you're not viewing don't get a background of their own, so the effect shows behind them too. Applies to windows opened after the change.
 - toolbar: true
   $name: Transparent toolbar
-  $description: Extend the effect to the address bar row and the bookmarks bar. Applies right away.
+  $description: Extend the effect to the address bar row and the bookmarks bar (with vertical tabs, also the space around the window buttons). Applies right away.
 - translucentControls: true
   $name: Translucent controls
   $description: Make the address bar translucent, show the current tab as a soft highlight, hide the lines between tabs, and show the tab strip buttons' background only on hover. Restart Chrome to apply.
@@ -226,6 +230,7 @@ bardelyne (MIT), which also showed the way for an author-hosted symbol cache.
 #include <algorithm>
 #include <atomic>
 #include <climits>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <cwchar>
@@ -248,7 +253,7 @@ constexpr DWORD kSymbolWaitMs = 4000;
 // ResolveAddresses; a new list gets a new one, so older mod versions keep theirs.
 constexpr wchar_t kSymbolCacheUrl[] =
     L"https://raw.githubusercontent.com/shiinamachi/wh-chrome-acrylic-titlebar/"
-    L"symbol-cache/s1";
+    L"symbol-cache/s2";
 // Chromium's symbol server, used only when the fallback setting is on.
 constexpr wchar_t kChromeSymbolServer[] =
     L"https://chromium-browser-symsrv.commondatastorage.googleapis.com";
@@ -272,6 +277,10 @@ enum Slot : unsigned {
     kGetProfile,
     kIsIncognitoProfile,
     kHwndForView,
+    kPaintPath,
+    kFloatingCornerOnPaint,
+    kGetLocalBounds,
+    kGetPreferredSize,
     kSlotCount,
 };
 
@@ -303,6 +312,33 @@ using IsIncognitoProfile_t = bool (*)(const void* profile);
 using HwndForView_t = HWND (*)(const void* view);
 using DrawRoundRect_t = void (*)(void* canvas, const void* rect, float radius,
                                  const void* flags);
+// CustomCorners::ColorChoiceWithAlpha: a std::variant<FrameTheme, ToolbarTheme,
+// ui::ColorId> and an opacity. It is larger than 8 bytes, so it is passed as a
+// pointer to a copy.
+struct NativeColorChoice {
+    int32_t colorId;
+    uint8_t index;
+    float opacity;
+};
+static_assert(offsetof(NativeColorChoice, index) == 4 &&
+              offsetof(NativeColorChoice, opacity) == 8);
+constexpr uint8_t kColorChoiceFrameTheme = 0;
+constexpr uint8_t kColorChoiceToolbarTheme = 1;
+using PaintPath_t = void (*)(const void* corners, void* canvas, const void* path,
+                             const NativeColorChoice* color, bool antiAlias);
+struct NativeRect {
+    int x, y, width, height;
+};
+struct NativeSize {
+    int width, height;
+};
+// views::SizeBounds: two std::optional<int>; all zero is unbounded.
+struct NativeSizeBounds {
+    int32_t width, widthSet, height, heightSet;
+};
+using GetLocalBounds_t = NativeRect* (*)(const void* view, NativeRect* out);
+using GetPreferredSize_t = NativeSize* (*)(const void* view, NativeSize* out,
+                                           const NativeSizeBounds* available);
 constexpr int kSkBlendModeClear = 0;
 constexpr int kSkBlendModeSrcOver = 3;
 // ARGB, painted over the backdrop of incognito windows.
@@ -321,6 +357,7 @@ std::atomic<bool> g_googleSymbolsFallback{false};
 // Set once the chrome.dll hooks are applied, before any browser window exists.
 std::atomic<bool> g_active{false};
 std::atomic<bool> g_toolbarAvailable{false};
+std::atomic<bool> g_verticalTabsAvailable{false};
 std::atomic<bool> g_chromeAttempted{false};
 bool g_isBrowserProcess = false;
 
@@ -340,7 +377,14 @@ GetPointer_t g_getBrowserView = nullptr;
 GetPointer_t g_getProfile = nullptr;
 IsIncognitoProfile_t g_isIncognitoProfile = nullptr;
 HwndForView_t g_hwndForView = nullptr;
+PaintPath_t g_origPaintPath = nullptr;
+Paint_t g_origFloatingCornerOnPaint = nullptr;
+GetLocalBounds_t g_getLocalBounds = nullptr;
+GetPreferredSize_t g_getPreferredSize = nullptr;
 thread_local unsigned t_tabPaintDepth = 0;
+// Set while the vertical tab strip or one of its corners paints, so that their
+// frame-colored fills are left out.
+thread_local unsigned t_themeFillDepth = 0;
 
 // Chrome colors to restyle, resolved by name at startup.
 // kScaleAlpha keeps the RGB, so the light or dark theme still applies, and
@@ -478,7 +522,14 @@ void FrameOnPaint_Hook(void* view, void* canvas) {
     }
 }
 
-enum class ViewRole { kOther, kToolbarRow, kOmniboxText, kOmniboxIcon, kToolbarDivider };
+enum class ViewRole {
+    kOther,
+    kToolbarRow,
+    kOmniboxText,
+    kOmniboxIcon,
+    kToolbarDivider,
+    kVerticalTabStrip,
+};
 
 ViewRole GetViewRole(void* view) {
     NativeClassName name{};
@@ -487,8 +538,14 @@ ViewRole GetViewRole(void* view) {
         return ViewRole::kOther;
     }
     const std::string_view cls(name.data, name.size);
-    if (cls == "ToolbarView" || cls == "BookmarkBarView") {
+    // TopContainerView holds the toolbar and the bookmarks bar. With vertical
+    // tabs it also spans the space behind the caption buttons, next to the
+    // toolbar.
+    if (cls == "ToolbarView" || cls == "BookmarkBarView" || cls == "TopContainerView") {
         return ViewRole::kToolbarRow;
+    }
+    if (cls == "VerticalTabStripRegionView") {
+        return ViewRole::kVerticalTabStrip;
     }
     if (cls == "OmniboxViewViews") {
         return ViewRole::kOmniboxText;
@@ -502,14 +559,36 @@ ViewRole GetViewRole(void* view) {
     return ViewRole::kOther;
 }
 
+// Whether the vertical tab strip is wider than the space it takes from the
+// window: it then expands over the page while the mouse is on it (or shows the
+// tab organizer), and needs its background.
+bool IsVerticalTabStripOverContents(const void* view) {
+    NativeRect bounds{};
+    NativeSize preferred{};
+    const NativeSizeBounds available{};
+    g_getLocalBounds(view, &bounds);
+    g_getPreferredSize(view, &preferred, &available);
+    return bounds.width > preferred.width;
+}
+
 void OnPaintBackground_Hook(void* view, void* canvas) {
     const bool toolbar = g_toolbar.load(std::memory_order_relaxed);
     const bool controls = g_colorsReady.load(std::memory_order_acquire) &&
                           g_translucentControls.load(std::memory_order_relaxed);
-    if (view && canvas && (toolbar || controls) &&
+    const bool verticalTabs = g_verticalTabsAvailable.load(std::memory_order_acquire);
+    if (view && canvas && (toolbar || controls || verticalTabs) &&
         g_toolbarAvailable.load(std::memory_order_acquire) &&
         g_active.load(std::memory_order_acquire)) {
         const ViewRole role = GetViewRole(view);
+        if (verticalTabs && role == ViewRole::kVerticalTabStrip) {
+            // The strip paints on its own layer; leaving out its fill lets the
+            // frame (and its incognito tint) show through. Its edge line stays.
+            const bool fill = IsVerticalTabStripOverContents(view);
+            t_themeFillDepth += !fill;
+            g_origOnPaintBackground(view, canvas);
+            t_themeFillDepth -= !fill;
+            return;
+        }
         if (toolbar && role == ViewRole::kToolbarRow) {
             // The canvas is clipped to this view; clear it to reveal the
             // backdrop. Chrome paints an opaque layer under the toolbar too, so
@@ -585,6 +664,54 @@ void DrawRoundRect_Hook(void* canvas, const void* rect, float radius, const void
         return;  // A separator between tabs.
     }
     g_origDrawRoundRect(canvas, rect, radius, flags);
+}
+
+// Fills a shape of a CustomCornersBackground or a CustomFloatingCorner with the
+// frame or toolbar color (or theme image), or with a color id. Outlines are
+// drawn separately.
+void PaintPath_Hook(const void* corners, void* canvas, const void* path,
+                    const NativeColorChoice* color, bool antiAlias) {
+    if (t_themeFillDepth && color && g_active.load(std::memory_order_acquire)) {
+        if (color->index == kColorChoiceFrameTheme) {
+            return;
+        }
+        if (color->index == kColorChoiceToolbarTheme &&
+            g_toolbar.load(std::memory_order_relaxed)) {
+            return;
+        }
+    }
+    g_origPaintPath(corners, canvas, path, color, antiAlias);
+}
+
+// The small curved pieces that round the corners between the vertical tab
+// strip, the toolbar and the page. They fill with the frame color (next to the
+// vertical tab strip) or the toolbar color (next to the page).
+void FloatingCornerOnPaint_Hook(void* view, void* canvas) {
+    ++t_themeFillDepth;
+    g_origFloatingCornerOnPaint(view, canvas);
+    --t_themeFillDepth;
+}
+
+// PaintPath reads the variant index of its color argument with
+// `cmp byte ptr [r9+4], 1` (the two theme alternatives come first). Finding it
+// checks the argument layout that PaintPath_Hook relies on.
+bool HasExpectedColorChoiceLayout(HMODULE module, const void* paintPath) {
+    const auto* base = reinterpret_cast<const unsigned char*>(module);
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    constexpr size_t kScanBytes = 0x80;
+    constexpr unsigned char kIndexCheck[] = {0x41, 0x80, 0x79, 0x04, 0x01};
+    const auto* code = static_cast<const unsigned char*>(paintPath);
+    if (code < base ||
+        static_cast<size_t>(code - base) > nt->OptionalHeader.SizeOfImage - kScanBytes) {
+        return false;
+    }
+    for (size_t i = 0; i + sizeof(kIndexCheck) <= kScanBytes; ++i) {
+        if (std::memcmp(code + i, kIndexCheck, sizeof(kIndexCheck)) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // ChromeColorIdName() binary-searches a sorted {ColorId, const char*} table.
@@ -1012,6 +1139,23 @@ bool ResolveAddresses(HMODULE module, void** result) {
         // HWND views::HWNDForView(const views::View*)
         {{L"?HWNDForView@views@@YAPEAUHWND__@@PEBVView@1@@Z"},
          &address[kHwndForView], nullptr, true},
+        // Vertical tabs. These four were checked against the Chrome
+        // 158.0.8127.108 PDB.
+        // protected: void CustomCorners::PaintPath(gfx::Canvas*, const SkPath&,
+        //     CustomCorners::ColorChoiceWithAlpha, bool) const
+        // Fills the vertical tab strip's background (frame color) and the
+        // corners of the toolbar, top container and floating corners.
+        {{L"?PaintPath@CustomCorners@@IEBAXPEAVCanvas@gfx@@AEBVSkPath@@UColorChoiceWithAlpha@1@_N@Z"},
+         &address[kPaintPath], nullptr, true},
+        // public: virtual void CustomFloatingCorner::OnPaint(gfx::Canvas*)
+        {{L"?OnPaint@CustomFloatingCorner@@UEAAXPEAVCanvas@gfx@@@Z"},
+         &address[kFloatingCornerOnPaint], nullptr, true},
+        // public: gfx::Rect views::View::GetLocalBounds() const
+        {{L"?GetLocalBounds@View@views@@QEBA?AVRect@gfx@@XZ"},
+         &address[kGetLocalBounds], nullptr, true},
+        // public: gfx::Size views::View::GetPreferredSize(const views::SizeBounds&) const
+        {{L"?GetPreferredSize@View@views@@QEBA?AVSize@gfx@@AEBVSizeBounds@2@@Z"},
+         &address[kGetPreferredSize], nullptr, true},
     };
     static_assert(std::size(chromeDllHooks) == kSlotCount);
     WH_HOOK_SYMBOLS_OPTIONS options{};
@@ -1087,6 +1231,23 @@ bool InstallChromeHooks() {
         g_toolbarAvailable.store(WindhawkUtils::SetFunctionHook(
             reinterpret_cast<Paint_t>(address[kOnPaintBackground]),
             OnPaintBackground_Hook, &g_origOnPaintBackground));
+    }
+    // Vertical tabs also need the background hook above, for the strip itself.
+    if (g_toolbarAvailable.load() && address[kPaintPath] &&
+        address[kFloatingCornerOnPaint] && address[kGetLocalBounds] &&
+        address[kGetPreferredSize]) {
+        g_getLocalBounds = reinterpret_cast<GetLocalBounds_t>(address[kGetLocalBounds]);
+        g_getPreferredSize = reinterpret_cast<GetPreferredSize_t>(address[kGetPreferredSize]);
+        if (HasExpectedColorChoiceLayout(g_lookup.module, address[kPaintPath]) &&
+            WindhawkUtils::SetFunctionHook(reinterpret_cast<PaintPath_t>(address[kPaintPath]),
+                                           PaintPath_Hook, &g_origPaintPath) &&
+            WindhawkUtils::SetFunctionHook(
+                reinterpret_cast<Paint_t>(address[kFloatingCornerOnPaint]),
+                FloatingCornerOnPaint_Hook, &g_origFloatingCornerOnPaint)) {
+            g_verticalTabsAvailable.store(true, std::memory_order_release);
+        } else {
+            Wh_Log(L"Vertical tab strip hooks unavailable");
+        }
     }
     if (address[kShouldPaintTabBackground] &&
         !WindhawkUtils::SetFunctionHook(

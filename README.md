@@ -92,7 +92,8 @@ highlighted. Applies to windows opened after the change.
 Default: on
 
 Extends the effect to the row with the address bar and to the bookmarks bar.
-Turn it off to keep that row solid. Applies right away.
+With vertical tabs, this includes the space around the minimize, maximize and
+close buttons. Turn it off to keep that row solid. Applies right away.
 
 ### Translucent controls
 
@@ -154,6 +155,9 @@ waits until the download finishes.
 
 ## Good to know
 
+- With vertical tabs, the effect shows behind the tab strip on the side of the
+  window too. When the collapsed strip expands over the page while you point
+  at it, it keeps its solid background so the page doesn't show through.
 - When a Chrome window isn't focused, Windows shows the backdrop as a plain
   color. It returns when you click the window.
 - The tint follows the Windows light or dark mode.

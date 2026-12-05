@@ -162,7 +162,7 @@ docs: update installation guide
 
 ## 구현 개요
 
-Chrome은 창에 Mica 배경을 지정하지만 탭 줄과 주소창 줄을 불투명하게 칠해서 가립니다. 이 모드는 `chrome.dll`의 다음 함수들을 후킹해 그 칠하기를 걷어 내거나 바꿉니다. 모든 이름은 Chrome 158.0.8127.37 PDB로 확인했습니다.
+Chrome은 창에 Mica 배경을 지정하지만 탭 줄과 주소창 줄을 불투명하게 칠해서 가립니다. 이 모드는 `chrome.dll`의 다음 함수들을 후킹해 그 칠하기를 걷어 내거나 바꿉니다. 모든 이름은 Chrome 158.0.8127.37 PDB로, 세로 탭용 네 개(`CustomCorners::PaintPath`, `CustomFloatingCorner::OnPaint`, `views::View::GetLocalBounds`, `views::View::GetPreferredSize`)는 158.0.8127.108 PDB로 확인했습니다.
 
 | 대상 | 후킹 | 하는 일 |
 | --- | --- | --- |
@@ -170,7 +170,8 @@ Chrome은 창에 Mica 배경을 지정하지만 탭 줄과 주소창 줄을 불�
 | 배경 효과 | `DwmSetWindowAttribute`(`DWMWA_SYSTEMBACKDROP_TYPE`) | 표시한 창의 Mica 요청을 설정한 효과(기본 Acrylic)로 바꿉니다. |
 | 제목 표시줄 | `BrowserFrameViewWin::OnPaint` | 칠하지 않습니다. 처음 그릴 때 그 창의 HWND(`views::HWNDForView`)를 브라우저 창으로 표시하고 배경 효과를 바꿉니다. 이 함수는 브라우저 창 프레임만 거치므로 다른 Chrome 창은 표시되지 않습니다. 시크릿 창이면 어두운 틴트를 칠하고 HWND에 시크릿 표시를 남깁니다(`BrowserFrameView::GetBrowserView` → `BrowserView::GetProfile` → `Profile::IsIncognitoProfile`, `views::HWNDForView`). |
 | 비활성 탭 | `BrowserTabStripController::InitFromModel` 직후 `TabStrip::SetIsGlassFrame(true)` | macOS의 유리 프레임처럼 비활성 탭이 배경을 칠하지 않게 합니다. Windows에는 이 상태를 켜는 `GlassFrameService`가 없습니다. 새 `TabView` 경로에 대비해 `TabStyleViewDelegateImpl::ShouldPaintTabBackgroundColor`도 `false`를 돌려줍니다. |
-| 주소창 줄 | `views::View::OnPaintBackground` | 클래스 이름이 `ToolbarView`, `BookmarkBarView`면 `kClear`로 지우고 시크릿 창이면 틴트를 다시 칠합니다(아래에 Chrome이 칠한 불투명한 층이 있어서, 칠하지 않기만으로는 투명해지지 않습니다). `OmniboxViewViews`, `LocationIconView`, `ToolbarDivider`는 배경을 건너뜁니다. |
+| 주소창 줄 | `views::View::OnPaintBackground` | 클래스 이름이 `ToolbarView`, `BookmarkBarView`, `TopContainerView`면 `kClear`로 지우고 시크릿 창이면 틴트를 다시 칠합니다(아래에 Chrome이 칠한 불투명한 층이 있어서, 칠하지 않기만으로는 투명해지지 않습니다). `OmniboxViewViews`, `LocationIconView`, `ToolbarDivider`는 배경을 건너뜁니다. |
+| 세로 탭 줄 | `views::View::OnPaintBackground`(`VerticalTabStripRegionView`), `CustomFloatingCorner::OnPaint` 동안 `CustomCorners::PaintPath` | 세로 탭 줄은 자기 레이어에 `CustomCornersBackground`로 프레임 색을 칠하고, 탭 줄과 주소창 줄·페이지 사이의 둥근 모서리 조각(`CustomFloatingCorner`)도 프레임 색이나 툴바 색으로 칠합니다. 이들을 칠하는 동안에만 `PaintPath`의 채우기 중 `FrameTheme`(variant 0)과, 투명 툴바 설정이면 `ToolbarTheme`(variant 1)을 건너뜁니다. 테두리 선은 `DrawPath`로 따로 그려서 남습니다. `ColorChoiceWithAlpha`는 12바이트라 포인터로 넘어오고, variant 번호는 +4 바이트입니다. 후킹 전에 `PaintPath` 앞부분에 `cmp byte ptr [r9+4], 1`이 있는지 확인합니다. 접힌 세로 탭이 마우스를 올려 페이지 위로 펼쳐질 때(또는 탭 정리 패널을 보일 때)는 실제 너비(`GetLocalBounds`)가 선호 너비(`GetPreferredSize`)보다 커지므로, 그때는 원래대로 칠합니다. 세로 탭에서는 창 단추 뒤가 `ToolbarView` 바깥의 `TopContainerView` 영역이라, 위 주소창 줄 처리로 투명해집니다. macOS의 glass 모드는 Windows에서 쓸 수 없어 쓰지 않습니다. |
 | 색 | `ui::ColorProvider::GetColor` | 주소창(`kColorLocationBarBackground*`)은 알파만 낮추고, 활성 탭(`kColorTabBackgroundActiveFrame*`)과 시크릿 칩(`kColorAvatarButtonHighlightIncognito`)은 어두운 테마에서 흰색 반투명 강조로, 탭 줄 버튼 배경(`kColorNewTabButton*Background*`, `kColorTabSearchButtonBackground`)은 투명하게 합니다. 색 ID는 `ChromeColorIdName`의 `{ID, 이름}` 표에서 이름으로 찾습니다. |
 | 활성 탭 모양 | `HorizontalTabStyleViews::GetPath` | `PathType::kActiveTab`(0) 요청에 `kHighlight`(3)를 돌려줘, 주소창 줄과 이어지는 폴더 모양 대신 둥근 모양으로 그립니다. |
 | 탭 구분선 | `HorizontalTabStyleViews::PaintTab` 동안 `gfx::Canvas::DrawRoundRect` | 탭 그리기에서 이 함수는 구분선에만 쓰이므로 건너뜁니다. 구분선 색은 Chrome이 알파를 덮어써서 색으로는 숨길 수 없습니다. |

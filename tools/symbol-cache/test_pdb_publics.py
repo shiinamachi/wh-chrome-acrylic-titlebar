@@ -313,7 +313,7 @@ class ModSymbolsTest(unittest.TestCase):
         source = (REPO / 'chrome-acrylic-titlebar.wh.cpp').read_text(
             encoding='utf-8')
         names = symbols_from_mod_source(source)
-        self.assertEqual(len(names), 17)
+        self.assertEqual(len(names), 21)
         self.assertIn('?HWNDForView@views@@YAPEAUHWND__@@PEBVView@1@@Z', names)
 
 

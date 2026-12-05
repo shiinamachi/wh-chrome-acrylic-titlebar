@@ -5,7 +5,16 @@
   },
   "namespaces": {
     "s1": {
+      "modRef": "v1.1.0",
       "symbolsSha256": "fbe07851570fe0cc936d4e1a2fe98bac640effc71c579e12ba4badeb318ee2f0",
+      "required": [
+        "?ShouldWindowContentsBeTransparent@BrowserDesktopWindowTreeHostWin@@EEBA_NXZ",
+        "?OnPaint@BrowserFrameViewWin@@MEAAXPEAVCanvas@gfx@@@Z",
+        "?HWNDForView@views@@YAPEAUHWND__@@PEBVView@1@@Z"
+      ]
+    },
+    "s2": {
+      "symbolsSha256": "2e1c2edef06d5f5965704aeb1f5cba9c9026f2bae330565e214b6ee8c6dbd764",
       "required": [
         "?ShouldWindowContentsBeTransparent@BrowserDesktopWindowTreeHostWin@@EEBA_NXZ",
         "?OnPaint@BrowserFrameViewWin@@MEAAXPEAVCanvas@gfx@@@Z",
