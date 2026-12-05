@@ -146,9 +146,8 @@ docs: update installation guide
    python .github/pr_validation.py mods/chrome-acrylic-titlebar.wh.cpp kentakang 11825619
    ```
 
-   오류는 0개여야 합니다. 검토 항목 두 개는 의도한 것입니다.
-   - `noUndecoratedSymbols`: 로컬에 Chrome PDB가 있을 때, 약 5.8 GB의 전체 심볼을 언데코레이트하면 매우 느립니다.
-   - `onlineCacheUrl`: 작성자가 운영하는 심볼 캐시를 씁니다("심볼 캐시"). 상류 PR 본문에 `brave-acrylic`과 같은 구조라고 적고, `MOD_ONLINE_CACHE_URL_TARGETS`에 `'chrome-acrylic-titlebar': {'chrome.dll'}`을 넣어 달라고 요청합니다.
+   오류와 검토 항목 모두 0개여야 합니다. `@version`을 올리기 전의 개발 중 파일은 "이미 쓴 버전" 오류가 하나 나므로, 복사본의 버전만 바꿔 확인합니다.
+   - `noUndecoratedSymbols`(로컬에 Chrome PDB가 있을 때 약 5.8 GB의 전체 심볼을 언데코레이트하면 매우 느림)와 `onlineCacheUrl`(작성자가 운영하는 심볼 캐시, "심볼 캐시")은 상류가 이 모드에 허용했습니다(`MOD_NO_UNDECORATED_SYMBOLS_TARGETS`, `MOD_ONLINE_CACHE_URL_TARGETS`에 `'chrome-acrylic-titlebar': {'chrome.dll'}`). `chrome.dll`이 아닌 모듈을 후킹하면 검토 항목이 다시 생깁니다.
 
 2. **컴파일:** Windhawk 앱이 쓰는 것과 같은 옵션으로, Windhawk에 들어 있는 clang으로 빌드합니다. 경고 없이 끝나야 합니다.
 
