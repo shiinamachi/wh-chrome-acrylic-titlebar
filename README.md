@@ -89,7 +89,7 @@ Default: on
 
 Tabs you're not viewing don't get a background of their own, so the effect
 shows behind them too. The current tab and the tab under the mouse are still
-highlighted. Applies to windows opened after the change.
+highlighted. Applies right away.
 
 ### Transparent toolbar
 

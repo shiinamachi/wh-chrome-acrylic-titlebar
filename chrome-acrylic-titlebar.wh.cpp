@@ -105,7 +105,7 @@ Default: on
 
 Tabs you're not viewing don't get a background of their own, so the effect
 shows behind them too. The current tab and the tab under the mouse are still
-highlighted. Applies to windows opened after the change.
+highlighted. Applies right away.
 
 ### Transparent toolbar
 
@@ -207,7 +207,7 @@ bardelyne (MIT), which also showed the way for an author-hosted symbol cache.
   - mica: Mica
 - inactiveTabs: true
   $name: Transparent inactive tabs
-  $description: Tabs you're not viewing don't get a background of their own, so the effect shows behind them too. Applies to windows opened after the change.
+  $description: Tabs you're not viewing don't get a background of their own, so the effect shows behind them too. Applies right away.
 - toolbar: true
   $name: Transparent toolbar
   $description: Extend the effect to the address bar row and the bookmarks bar (with vertical tabs, also the space around the window buttons). Applies right away.
@@ -259,7 +259,7 @@ constexpr DWORD kSymbolWaitMs = 4000;
 // ResolveAddresses; a new list gets a new one, so older mod versions keep theirs.
 constexpr wchar_t kSymbolCacheUrl[] =
     L"https://raw.githubusercontent.com/shiinamachi/wh-chrome-acrylic-titlebar/"
-    L"symbol-cache/s3";
+    L"symbol-cache/s4";
 // Chromium's symbol server, used only when the fallback setting is on.
 constexpr wchar_t kChromeSymbolServer[] =
     L"https://chromium-browser-symsrv.commondatastorage.googleapis.com";
@@ -272,8 +272,6 @@ enum Slot : unsigned {
     kGetClassName,
     kDrawColor,
     kShouldPaintTabBackground,
-    kInitFromModel,
-    kSetIsGlassFrame,
     kGetColor,
     kChromeColorIdName,
     kGetTabPath,
@@ -310,8 +308,6 @@ using SetUseBackgroundBlur_t = void (*)(void* background, bool use);
 using GetClassName_t = NativeClassName* (*)(const void* view, NativeClassName* out);
 using DrawColor_t = void (*)(void* canvas, unsigned int color, int mode);
 using TabFill_t = bool (*)(const void* delegate);
-using InitFromModel_t = void (*)(void* controller, void* tabStrip);
-using SetIsGlassFrame_t = void (*)(void* tabStrip, bool isGlass);
 using GetColor_t = unsigned int (*)(const void* provider, int id);
 // SkPath is returned through a hidden pointer passed after `this`.
 using GetTabPath_t = void* (*)(const void* style, void* path, int type, float scale,
@@ -377,8 +373,6 @@ Paint_t g_origOnPaintBackground = nullptr;
 GetClassName_t g_getClassName = nullptr;
 DrawColor_t g_drawColor = nullptr;
 TabFill_t g_origShouldPaintTabBackground = nullptr;
-InitFromModel_t g_origInitFromModel = nullptr;
-SetIsGlassFrame_t g_setIsGlassFrame = nullptr;
 GetColor_t g_origGetColor = nullptr;
 GetTabPath_t g_origGetTabPath = nullptr;
 PaintTab_t g_origPaintTab = nullptr;
@@ -412,29 +406,46 @@ constexpr float kFlyoverFillOpacity = 0.8f;
 // highlight (a light color is scaled like kScaleAlpha). Tab text colors come
 // from their own ids, so their contrast doesn't depend on these.
 enum class ColorMode { kScaleAlpha, kHighlight };
+// kControls follows the translucent controls setting. kTabFill follows the
+// transparent inactive tabs setting and applies only while a horizontal tab
+// paints its background, so other uses of these ids keep the real colors.
+enum class ColorScope { kControls, kTabFill };
 struct ColorOverride {
     const char* name;
     ColorMode mode;
     unsigned alpha;
+    ColorScope scope;
     int id;
 };
 ColorOverride g_colorOverrides[] = {
-    {"kColorLocationBarBackground", ColorMode::kScaleAlpha, 0x80, -1},
-    {"kColorLocationBarBackgroundHovered", ColorMode::kScaleAlpha, 0xA0, -1},
-    {"kColorTabBackgroundActiveFrameActive", ColorMode::kHighlight, 0x29, -1},
-    {"kColorTabBackgroundActiveFrameInactive", ColorMode::kHighlight, 0x1C, -1},
+    {"kColorLocationBarBackground", ColorMode::kScaleAlpha, 0x80, ColorScope::kControls, -1},
+    {"kColorLocationBarBackgroundHovered", ColorMode::kScaleAlpha, 0xA0, ColorScope::kControls, -1},
+    {"kColorTabBackgroundActiveFrameActive", ColorMode::kHighlight, 0x29, ColorScope::kControls, -1},
+    {"kColorTabBackgroundActiveFrameInactive", ColorMode::kHighlight, 0x1C, ColorScope::kControls, -1},
     // Hover feedback stays: it is drawn by the button's ink drop.
-    {"kColorNewTabButtonBackgroundFrameActive", ColorMode::kScaleAlpha, 0, -1},
-    {"kColorNewTabButtonBackgroundFrameInactive", ColorMode::kScaleAlpha, 0, -1},
-    {"kColorNewTabButtonCRBackgroundFrameActive", ColorMode::kScaleAlpha, 0, -1},
-    {"kColorNewTabButtonCRBackgroundFrameInactive", ColorMode::kScaleAlpha, 0, -1},
-    {"kColorTabSearchButtonBackground", ColorMode::kScaleAlpha, 0, -1},
-    {"kColorAvatarButtonHighlightIncognito", ColorMode::kHighlight, 0x24, -1},
+    {"kColorNewTabButtonBackgroundFrameActive", ColorMode::kScaleAlpha, 0, ColorScope::kControls, -1},
+    {"kColorNewTabButtonBackgroundFrameInactive", ColorMode::kScaleAlpha, 0, ColorScope::kControls, -1},
+    {"kColorNewTabButtonCRBackgroundFrameActive", ColorMode::kScaleAlpha, 0, ColorScope::kControls, -1},
+    {"kColorNewTabButtonCRBackgroundFrameInactive", ColorMode::kScaleAlpha, 0, ColorScope::kControls, -1},
+    {"kColorTabSearchButtonBackground", ColorMode::kScaleAlpha, 0, ColorScope::kControls, -1},
+    {"kColorAvatarButtonHighlightIncognito", ColorMode::kHighlight, 0x24, ColorScope::kControls, -1},
+    // Inactive tabs keep their fill, but it is transparent. The hover color is
+    // blended over it, so the tab under the mouse is still highlighted; Helium
+    // draws that highlight only through this fill.
+    {"kColorTabBackgroundInactiveFrameActive", ColorMode::kScaleAlpha, 0, ColorScope::kTabFill, -1},
+    {"kColorTabBackgroundInactiveFrameInactive", ColorMode::kScaleAlpha, 0, ColorScope::kTabFill, -1},
+    // Selected tabs (in a multi-tab selection) let some of the backdrop through.
+    {"kColorTabBackgroundSelectedFrameActive", ColorMode::kScaleAlpha, 0xCC, ColorScope::kTabFill, -1},
+    {"kColorTabBackgroundSelectedFrameInactive", ColorMode::kScaleAlpha, 0xCC, ColorScope::kTabFill, -1},
+    {"kColorTabBackgroundSelectedHoverFrameActive", ColorMode::kScaleAlpha, 0xCC, ColorScope::kTabFill, -1},
+    {"kColorTabBackgroundSelectedHoverFrameInactive", ColorMode::kScaleAlpha, 0xCC, ColorScope::kTabFill, -1},
 };
 constexpr unsigned kLightColorAlpha = 0xCC;
 int g_colorMin = 0;
 int g_colorMax = -1;
 std::atomic<bool> g_colorsReady{false};
+// Set when tab painting is tracked and both inactive tab fill colors resolved.
+std::atomic<bool> g_tabFillReady{false};
 
 decltype(&DwmSetWindowAttribute) g_origDwmSetWindowAttribute = nullptr;
 decltype(&LoadLibraryExW) g_origLoadLibraryExW = nullptr;
@@ -652,12 +663,19 @@ unsigned int GetColor_Hook(const void* provider, int id) {
     const unsigned int color = g_origGetColor(provider, id);
     if (id < g_colorMin || id > g_colorMax ||
         !g_colorsReady.load(std::memory_order_acquire) ||
-        !g_translucentControls.load(std::memory_order_relaxed) ||
         !g_active.load(std::memory_order_acquire)) {
         return color;
     }
     for (const ColorOverride& entry : g_colorOverrides) {
         if (entry.id != id) {
+            continue;
+        }
+        const bool enabled =
+            entry.scope == ColorScope::kControls
+                ? g_translucentControls.load(std::memory_order_relaxed)
+                : t_tabPaintDepth && g_tabFillReady.load(std::memory_order_relaxed) &&
+                      g_inactiveTabs.load(std::memory_order_relaxed);
+        if (!enabled) {
             continue;
         }
         unsigned int scale = entry.alpha;
@@ -855,18 +873,14 @@ bool ResolveColorIds(HMODULE module, const void* nameFunction) {
 bool ShouldPaintTabBackground_Hook(const void* delegate) {
     if (g_inactiveTabs.load(std::memory_order_relaxed) &&
         g_active.load(std::memory_order_acquire)) {
-        return false;
+        // While a horizontal tab paints, its inactive fill is transparent (see
+        // g_colorOverrides) and also carries the hover highlight in Helium.
+        // Elsewhere, leave the fill out.
+        return t_tabPaintDepth && g_tabFillReady.load(std::memory_order_relaxed)
+                   ? g_origShouldPaintTabBackground(delegate)
+                   : false;
     }
     return g_origShouldPaintTabBackground(delegate);
-}
-
-void InitFromModel_Hook(void* controller, void* tabStrip) {
-    g_origInitFromModel(controller, tabStrip);
-    if (tabStrip && g_setIsGlassFrame &&
-        g_inactiveTabs.load(std::memory_order_relaxed) &&
-        g_active.load(std::memory_order_acquire)) {
-        g_setIsGlassFrame(tabStrip, true);
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1153,20 +1167,10 @@ bool ResolveAddresses(HMODULE module, void** result) {
         // public: virtual bool TabStyleViewDelegateImpl::ShouldPaintTabBackgroundColor() const
         // (tabs/common/tab_view.cc, the delegate of the TabView that draws tabs).
         // HorizontalTabStyleViews asks it only for inactive, unselected tabs:
-        // active and selected tabs are painted before it is asked, and the hover
-        // highlight is painted separately.
+        // active and selected tabs are painted before it is asked. The classic
+        // Tab path uses its own delegate, which only reads a theme property.
         {{L"?ShouldPaintTabBackgroundColor@TabStyleViewDelegateImpl@@UEBA_NXZ"},
          &address[kShouldPaintTabBackground], nullptr, true},
-        // public: void BrowserTabStripController::InitFromModel(TabStrip*)
-        // Runs once per browser window for the classic Tab/TabStrip path that
-        // Chrome 158 still uses for the horizontal tab strip.
-        {{L"?InitFromModel@BrowserTabStripController@@QEAAXPEAVTabStrip@@@Z"},
-         &address[kInitFromModel], nullptr, true},
-        // public: void TabStrip::SetIsGlassFrame(bool)
-        // Normally driven by GlassFrameService, which Windows builds never create.
-        // A glass tab strip leaves inactive tabs unfilled (TabStrip::IsGlassFrame).
-        {{L"?SetIsGlassFrame@TabStrip@@QEAAX_N@Z"},
-         &address[kSetIsGlassFrame], nullptr, true},
         // public: SkColor ui::ColorProvider::GetColor(ui::ColorId) const
         {{L"?GetColor@ColorProvider@ui@@QEBAIH@Z"},
          &address[kGetColor], nullptr, true},
@@ -1338,14 +1342,6 @@ bool InstallChromeHooks() {
             ShouldPaintTabBackground_Hook, &g_origShouldPaintTabBackground)) {
         Wh_Log(L"Inactive tab background hook unavailable");
     }
-    if (address[kInitFromModel] && address[kSetIsGlassFrame]) {
-        g_setIsGlassFrame = reinterpret_cast<SetIsGlassFrame_t>(address[kSetIsGlassFrame]);
-        if (!WindhawkUtils::SetFunctionHook(
-                reinterpret_cast<InitFromModel_t>(address[kInitFromModel]),
-                InitFromModel_Hook, &g_origInitFromModel)) {
-            Wh_Log(L"Glass tab strip hook unavailable");
-        }
-    }
     // Incognito detection doesn't depend on the color hooks below.
     g_hwndForView = reinterpret_cast<HwndForView_t>(address[kHwndForView]);
     if (address[kGetBrowserView] && address[kGetProfile] && address[kIsIncognitoProfile]) {
@@ -1365,14 +1361,29 @@ bool InstallChromeHooks() {
                     &g_origGetTabPath)) {
                 Wh_Log(L"Active tab shape hook unavailable");
             }
-            if (address[kPaintTab] && address[kDrawRoundRect] &&
-                (!WindhawkUtils::SetFunctionHook(
-                     reinterpret_cast<PaintTab_t>(address[kPaintTab]), PaintTab_Hook,
-                     &g_origPaintTab) ||
-                 !WindhawkUtils::SetFunctionHook(
-                     reinterpret_cast<DrawRoundRect_t>(address[kDrawRoundRect]),
-                     DrawRoundRect_Hook, &g_origDrawRoundRect))) {
-                Wh_Log(L"Tab separator hooks unavailable");
+            if (address[kPaintTab] &&
+                WindhawkUtils::SetFunctionHook(reinterpret_cast<PaintTab_t>(address[kPaintTab]),
+                                               PaintTab_Hook, &g_origPaintTab)) {
+                bool inactiveFillResolved = true;
+                for (const ColorOverride& color : g_colorOverrides) {
+                    if (color.scope == ColorScope::kTabFill && color.alpha == 0 &&
+                        color.id < 0) {
+                        inactiveFillResolved = false;
+                    }
+                }
+                if (inactiveFillResolved) {
+                    g_tabFillReady.store(true, std::memory_order_relaxed);
+                } else {
+                    Wh_Log(L"Inactive tab colors unavailable");
+                }
+                if (address[kDrawRoundRect] &&
+                    !WindhawkUtils::SetFunctionHook(
+                        reinterpret_cast<DrawRoundRect_t>(address[kDrawRoundRect]),
+                        DrawRoundRect_Hook, &g_origDrawRoundRect)) {
+                    Wh_Log(L"Tab separator hook unavailable");
+                }
+            } else {
+                Wh_Log(L"Tab paint hook unavailable");
             }
         } else {
             Wh_Log(L"Translucent controls unavailable");

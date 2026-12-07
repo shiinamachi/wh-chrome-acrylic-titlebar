@@ -20,8 +20,8 @@
         "?HWNDForView@views@@YAPEAUHWND__@@PEBVView@1@@Z"
       ]
     },
-    "s3": {
-      "symbolsSha256": "58d2831e2b6ec1201edb87f0294d192ef2f66257ba28189c9458a6f6bc799e36",
+    "s4": {
+      "symbolsSha256": "851b3dff91d7921fb459dd260eccd8ffa3a874ac2e1bdde5dd9b6c671455f029",
       "required": [
         "?ShouldWindowContentsBeTransparent@BrowserDesktopWindowTreeHostWin@@EEBA_NXZ",
         "?OnPaint@BrowserFrameViewWin@@MEAAXPEAVCanvas@gfx@@@Z",
