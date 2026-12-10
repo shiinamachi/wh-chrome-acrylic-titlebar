@@ -33,6 +33,16 @@
       ],
       "added": "2026-12-08"
     },
+    "0.23.1.1": {
+      "pdbId": "CD77650EB23C58874C4C44205044422E1",
+      "channels": [
+        "helium"
+      ],
+      "namespaces": [
+        "s4"
+      ],
+      "added": "2026-12-10"
+    },
     "158.0.8127.37": {
       "pdbId": "DE57ACB5DDEEFF094C4C44205044422E1",
       "channels": [
