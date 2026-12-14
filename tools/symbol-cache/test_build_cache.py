@@ -28,7 +28,8 @@ from build_cache import (BuildError, Installer,  # noqa: E402
                          save_index, symbols_sha256)
 from test_pdb_publics import (DBI_AGE, GUID, build_pdb, build_pe,  # noqa: E402
                               pub32)
-from mod_symbols import symbols_from_mod_source  # noqa: E402
+from mod_symbols import (hooked_symbols_from_mod_source,  # noqa: E402
+                         symbols_from_mod_source)
 from test_sevenzip import build_7z  # noqa: E402
 
 VERSION = '1.0.0.1'
@@ -144,16 +145,18 @@ class BuildTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def write_config(self, required: list[str],
-                     symbols_hash: str | None = None):
+                     symbols_hash: str | None = None,
+                     call_only: list[str] | None = None):
+        namespace = {
+            'symbolsSha256': symbols_hash or symbols_sha256(NAMES),
+            'required': required,
+        }
+        if call_only is not None:
+            namespace['callOnly'] = call_only
         config = self.tmp / 'config.json'
         config.write_text(json.dumps({
             'channels': {'stable': 'x64-stable-multi-chrome'},
-            'namespaces': {
-                't1': {
-                    'symbolsSha256': symbols_hash or symbols_sha256(NAMES),
-                    'required': required,
-                },
-            },
+            'namespaces': {'t1': namespace},
         }), encoding='utf-8')
         patcher = mock.patch.object(build_cache, 'CONFIG_PATH', config)
         patcher.start()
@@ -212,6 +215,31 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('ICF', log)
         self.assertFalse(self.cache_file().exists())
+
+    def test_icf_alias_of_call_only_symbol_is_allowed(self):
+        self.write_config(['?A@@YAXXZ'], call_only=['?B@@YAXXZ'])
+        records = CLEAN_RECORDS + pub32('?Folded@@YAXXZ', 1, 0x200)
+        code, log = self.run_main(FakeNetwork(records))
+        self.assertEqual(code, 0, log)
+        self.assertIn('allowed because the mod only calls it', log)
+        self.assertEqual(
+            self.cache_file().read_text(encoding='utf-8'),
+            f'1#chrome-{VERSION}#gen-local#?A@@YAXXZ#{0x1100}'
+            f'#?B@@YAXXZ#{0x1200}#?C@@YAXXZ#')
+
+    def test_icf_alias_of_hooked_symbol_still_blocks(self):
+        self.write_config(['?A@@YAXXZ'], call_only=['?B@@YAXXZ'])
+        records = CLEAN_RECORDS + pub32('?Folded@@YAXXZ', 1, 0x100)
+        code, log = self.run_main(FakeNetwork(records))
+        self.assertEqual(code, 1)
+        self.assertIn('?A@@YAXXZ at 0x1100 shares its address', log)
+        self.assertFalse(self.cache_file().exists())
+
+    def test_call_only_symbol_must_be_in_mod(self):
+        self.write_config(['?A@@YAXXZ'], call_only=['?Z@@YAXXZ'])
+        code, log = self.run_main(FakeNetwork())
+        self.assertEqual(code, 1)
+        self.assertIn('Call-only symbols are not in the mod', log)
 
     def test_symbol_outside_code_blocks_the_file(self):
         records = CLEAN_RECORDS + pub32('?C@@YAXXZ', 2, 0x10)
@@ -479,6 +507,56 @@ class ModTest(unittest.TestCase):
         self.assertEqual(
             symbols_sha256(symbols_from_mod_source(source)),
             config['namespaces'][latest]['symbolsSha256'])
+
+
+    def test_call_only_symbols_are_not_hooked(self):
+        repo = Path(__file__).resolve().parents[2]
+        source = (repo / 'chrome-acrylic-titlebar.wh.cpp').read_text(
+            encoding='utf-8')
+        config = json.loads(build_cache.CONFIG_PATH.read_text(
+            encoding='utf-8'))
+        latest = config['namespaces'][list(config['namespaces'])[-1]]
+        names = symbols_from_mod_source(source)
+        hooked = hooked_symbols_from_mod_source(source)
+        self.assertIn(
+            '?ShouldWindowContentsBeTransparent@BrowserDesktopWindowTreeHostWin'
+            '@@EEBA_NXZ', hooked)
+        for name in latest.get('callOnly', []):
+            self.assertIn(name, names)
+            self.assertNotIn(name, hooked)
+        # Every other hook is on a Windows function, so no chrome.dll hook
+        # is passed over by hooked_symbols_from_mod_source.
+        targets = re.findall(r'SetFunctionHook\(\s*(\w+)\s*,', source)
+        self.assertEqual(
+            set(targets),
+            {'DwmSetWindowAttribute', 'GetWindowLongPtrW',
+             'SetWindowLongPtrW', 'GetWindowLongW', 'SetWindowLongW',
+             'loader'})
+        self.assertEqual(
+            len(re.findall(r'SetFunctionHook\(', source)),
+            len(targets) + len(re.findall(
+                r'SetFunctionHook\(\s*reinterpret_cast<[^>]*>\(\s*address\[',
+                source)))
+
+
+class ModSymbolsTest(unittest.TestCase):
+
+    def test_hooked_symbols(self):
+        source = MOD_SOURCE + '''
+            WindhawkUtils::SetFunctionHook(
+                reinterpret_cast<Paint_t>(address[kA]), A_Hook, &g_origA);
+            // WindhawkUtils::SetFunctionHook(reinterpret_cast<T>(address[kC]),
+            g_b = reinterpret_cast<B_t>(address[kB]);
+        '''
+        self.assertEqual(hooked_symbols_from_mod_source(source),
+                         {'?A@@YAXXZ'})
+
+    def test_hooked_slot_outside_table(self):
+        source = MOD_SOURCE + '''
+            SetFunctionHook(reinterpret_cast<T>(address[kD]), D_Hook, &g_d);
+        '''
+        with self.assertRaises(ValueError):
+            hooked_symbols_from_mod_source(source)
 
 
 class HelpersTest(unittest.TestCase):

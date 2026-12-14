@@ -283,6 +283,16 @@ def symbols_sha256(names: Iterable[str]) -> str:
     return hashlib.sha256('\n'.join(names).encode('utf-8')).hexdigest()
 
 
+@dataclass(frozen=True)
+class SymbolRules:
+    # Symbols without which the mod leaves Chrome alone.
+    required: frozenset[str] = frozenset()
+    # Symbols that the mod calls or reads but never hooks. Identical code
+    # folding (ICF) is harmless for these: the functions folded into one
+    # address have the same machine code.
+    call_only: frozenset[str] = frozenset()
+
+
 @dataclass
 class Check:
     # Symbol name to RVA; None for a symbol that doesn't exist.
@@ -291,16 +301,18 @@ class Check:
     errors: list[str] = field(default_factory=list)
     # Problems that still allow publishing but need a look.
     warnings: list[str] = field(default_factory=list)
+    # Facts worth logging that need no action.
+    notes: list[str] = field(default_factory=list)
 
 
 def check_symbols(names: list[str], results: dict, pdb: Pdb,
-                  size_of_image: int, required: Iterable[str]) -> Check:
+                  size_of_image: int, rules: SymbolRules) -> Check:
     check = Check()
     for name in names:
         result = results[name]
         if not result.rvas:
             check.addresses[name] = None
-            if name in required:
+            if name in rules.required:
                 check.warnings.append(f'Required symbol is missing: {name}')
             continue
         if len(result.rvas) > 1:
@@ -314,9 +326,13 @@ def check_symbols(names: list[str], results: dict, pdb: Pdb,
                                 f'code')
             continue
         if result.aliases[rva]:
-            check.errors.append(f'{name} at {rva:#x} shares its address '
-                                f'with {result.aliases[rva]} (ICF)')
-            continue
+            message = (f'{name} at {rva:#x} shares its address with '
+                       f'{result.aliases[rva]} (ICF)')
+            if name not in rules.call_only:
+                check.errors.append(message)
+                continue
+            check.notes.append(f'{message}; allowed because the mod only '
+                               f'calls it')
         check.addresses[name] = rva
     return check
 
@@ -431,7 +447,7 @@ def dll_from_symbol_server(version: str, dll_path: Path, log) -> None:
 
 
 def build_one(target: Target, ap: str, names: list[str], namespace: str,
-              required: list[str], out: Path, index: dict, work: Path,
+              rules: SymbolRules, out: Path, index: dict, work: Path,
               symbol_store: Path | None, comment2: str, log) -> bool:
     """Returns False if the build has a problem."""
     if already_done(target, namespace, out, index, log):
@@ -444,13 +460,13 @@ def build_one(target: Target, ap: str, names: list[str], namespace: str,
         log(f'{target.version}: {e}; looking on the symbol server')
         dll_from_symbol_server(target.version, dll_path, log)
     return build_from_dll(target, 'chrome', dll_path, download_pdb, names,
-                          namespace, required, out, index, work, symbol_store,
+                          namespace, rules, out, index, work, symbol_store,
                           comment2, log)
 
 
 def build_helium(target: Target, config: helium.HeliumConfig, token: str,
                  release: helium.HeliumRelease | None, names: list[str],
-                 namespace: str, required: list[str], out: Path, index: dict,
+                 namespace: str, rules: SymbolRules, out: Path, index: dict,
                  work: Path, symbol_store: Path | None, comment2: str,
                  log) -> bool:
     """Builds a Helium release: chrome.dll from the release's zip, the PDB
@@ -476,7 +492,7 @@ def build_helium(target: Target, config: helium.HeliumConfig, token: str,
         helium.download_pdb(config, token, release, path)
 
     return build_from_dll(target, 'helium', dll_path, fetch_pdb, names,
-                          namespace, required, out, index, work, symbol_store,
+                          namespace, rules, out, index, work, symbol_store,
                           comment2, log)
 
 
@@ -492,7 +508,7 @@ def already_done(target: Target, namespace: str, out: Path, index: dict,
 
 
 def build_from_dll(target: Target, product: str, dll_path: Path, fetch_pdb,
-                   names: list[str], namespace: str, required: list[str],
+                   names: list[str], namespace: str, rules: SymbolRules,
                    out: Path, index: dict, work: Path,
                    symbol_store: Path | None, comment2: str, log) -> bool:
     """Writes the cache file for a downloaded chrome.dll, which is removed.
@@ -525,11 +541,13 @@ def build_from_dll(target: Target, product: str, dll_path: Path, fetch_pdb,
                 raise BuildError(f'PDB is {pdb.pdb_id}, expected {pe.pdb_id}')
             results = find_publics(pdb, names)
             check = check_symbols(names, results, pdb, pe.size_of_image,
-                                  required)
+                                  rules)
     finally:
         if downloaded:
             pdb_path.unlink(missing_ok=True)
 
+    for note in check.notes:
+        log(f'{target.version}: note: {note}')
     for warning in check.warnings:
         log(f'{target.version}: warning: {warning}')
     for error in check.errors:
@@ -577,6 +595,12 @@ def main(argv: list[str] | None = None) -> int:
     if missing_required:
         log(f'Required symbols are not in the mod: {missing_required}')
         return 1
+    call_only = namespace_config.get('callOnly', [])
+    unknown_call_only = [n for n in call_only if n not in names]
+    if unknown_call_only:
+        log(f'Call-only symbols are not in the mod: {unknown_call_only}')
+        return 1
+    rules = SymbolRules(frozenset(required), frozenset(call_only))
 
     helium_config = None
     if namespace_config.get('helium'):
@@ -630,12 +654,12 @@ def main(argv: list[str] | None = None) -> int:
                 if target.channel == HELIUM_CHANNEL:
                     ok &= build_helium(target, helium_config, token,
                                        helium_releases[target.version], names,
-                                       args.namespace, required, args.out,
+                                       args.namespace, rules, args.out,
                                        index, Path(work), args.symbol_store,
                                        f'gen-{commit}', log)
                 else:
                     ok &= build_one(target, config['channels'][target.channel],
-                                    names, args.namespace, required, args.out,
+                                    names, args.namespace, rules, args.out,
                                     index, Path(work), args.symbol_store,
                                     f'gen-{commit}', log)
             except (NotOffered, helium.HeliumNotAvailable) as e:
