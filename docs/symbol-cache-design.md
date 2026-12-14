@@ -140,7 +140,7 @@ Windhawk (사용자 PC)
 캐시 파일은 모드가 요청하는 심볼 목록과 정확히 맞아야 합니다. 빠진 심볼이 있으면 엔진이 PDB 단계로 넘어가는데, PDB를 받지 않으므로 사실상 실패합니다. 그래서 **심볼 목록 버전**을 namespace(`s1`, `s2`…)로 둡니다.
 
 - 모드 소스에 `kSymbolCacheUrl = L"…/symbol-cache/s1"`처럼 namespace를 넣습니다.
-- `tools/symbol-cache/config.json`의 `namespaces`에 namespace별 심볼 목록 해시(SHA-256)와 필수 심볼을 적습니다.
+- `tools/symbol-cache/config.json`의 `namespaces`에 namespace별 심볼 목록 해시(SHA-256)와 필수 심볼, 모드가 후킹하지 않고 호출만 하는 심볼(`callOnly`)을 적습니다.
 - 심볼을 추가·삭제·변경하는 커밋은 namespace도 올립니다. `build_cache.py`는 모드 소스의 심볼 목록 해시가 지정한 namespace의 해시와 다르면 실패합니다.
 - 워크플로는 최근 두 namespace를 함께 생성합니다. 이전 namespace는 그 namespace를 쓰는 모드 소스(배포 태그)로 생성합니다. 모드를 아직 업데이트하지 않은 사용자를 위해서입니다.
 
@@ -162,7 +162,7 @@ Windhawk (사용자 PC)
 4. 각 심볼에 대해:
    - 같은 이름의 공개 심볼이 정확히 하나 있다.
    - RVA가 실행 가능한 섹션(`IMAGE_SCN_MEM_EXECUTE`) 안에 있다.
-   - **같은 RVA를 가진 다른 공개 심볼이 없다(ICF).** "Chrome 후킹 원칙"의 ICF 확인을 모든 새 버전에 자동으로 하는 셈입니다.
+   - **같은 RVA를 가진 다른 공개 심볼이 없다(ICF).** "Chrome 후킹 원칙"의 ICF 확인을 모든 새 버전에 자동으로 하는 셈입니다. 단, namespace의 `callOnly`에 적은 심볼은 별칭이 있어도 로그에 남기고 파일을 만듭니다. ICF는 기계어가 같은 함수만 합치므로, 호출하거나 코드를 읽기만 하는 함수는 어느 이름으로 찾아도 결과가 같습니다. ICF가 위험한 것은 후킹할 때 무관한 함수까지 바뀌기 때문입니다. Chrome 160.0.8195.19에서 `Profile::IsIncognitoProfile`이 `Profile::IsIncognitoBranded`와 합쳐져 이 예외를 넣었습니다. 단위 테스트가 최신 namespace의 `callOnly` 심볼을 모드가 `SetFunctionHook`에 넘기지 않는지 확인합니다.
 5. 공개 심볼에 없는 이름은 빈 주소로 적습니다(PDB로 찾았어도 같은 결론). 필수 심볼 3개 중 하나라도 없으면 파일은 만들지만, Chrome 변경을 알리도록 워크플로를 실패로 표시합니다.
 
 ### 모드 변경

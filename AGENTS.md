@@ -187,10 +187,10 @@ Chrome은 창에 Mica 배경을 지정하지만 탭 줄과 주소창 줄을 불�
 
 - **생성:** `.github/workflows/symbol-cache.yml`이 30분마다 versionhistory에서 Stable·Beta의 배포 중이거나 7일 안에 배포가 끝난 빌드를 찾아, Omaha 설치 파일의 `chrome.dll`과 Chromium 심볼 서버의 PDB로 캐시 파일을 만들고 `symbol-cache` 브랜치에 커밋합니다. Omaha가 주지 않는 단계 배포 빌드는 심볼 서버의 `chrome.dll`을 씁니다. 키(PE timestamp)는 버전 태그의 커밋 시각에 패치 번호(초)를 더해 계산합니다. 도구는 `tools/symbol-cache/`에 있고 표준 라이브러리만 씁니다.
 - **Helium:** 같은 워크플로가 `helium` 채널로, 7일 안에 게시된 `imputnet/helium-windows` 릴리스마다 릴리스 zip의 `chrome.dll`과 릴리스 노트가 가리키는 Actions run의 심볼 아티팩트(보관 4일)의 `chrome.dll.pdb`를 Range 요청으로 꺼내 같은 namespace에 캐시 파일을 만듭니다(`tools/symbol-cache/helium.py`). 아티팩트를 받으려면 `GITHUB_TOKEN`이 필요합니다. `config.json`에서 `"helium": true`인 namespace(`s4`부터)만 만듭니다. Helium의 `chrome.dll` 파일 버전은 Chromium 버전이 아니라 Helium 버전입니다. 새 namespace를 만들 때 Helium 지원을 이어 가려면 `"helium": true`를 함께 적습니다.
-- **올리지 않는 경우:** 한 심볼이 여러 주소에 있거나, 실행 코드 밖에 있거나, 다른 공개 심볼과 주소를 공유(ICF)하면 그 빌드의 파일을 만들지 않고 워크플로를 실패시킵니다. 필수 심볼이 없으면 파일은 만들고 실패로 표시합니다. 실패 알림이 오면 그 Chrome 빌드에 맞춰 모드를 고칠지 판단합니다.
+- **올리지 않는 경우:** 한 심볼이 여러 주소에 있거나, 실행 코드 밖에 있거나, 다른 공개 심볼과 주소를 공유(ICF)하면 그 빌드의 파일을 만들지 않고 워크플로를 실패시킵니다. 단, namespace의 `callOnly`에 적은 심볼(모드가 후킹하지 않고 호출하거나 코드를 읽기만 하는 심볼)은 ICF여도 파일을 만듭니다. 합쳐진 함수는 기계어가 같아서 호출 결과도 같기 때문입니다. 필수 심볼이 없으면 파일은 만들고 실패로 표시합니다. 실패 알림이 오면 그 Chrome 빌드에 맞춰 모드를 고칠지 판단합니다.
 - **지원하지 못하는 빌드:** Extended Stable, Dev, Canary. 단계 배포 빌드는 심볼 서버에 `chrome.dll`이 올라오기 전까지 건너뛰고 로그에만 남깁니다. Helium은 심볼 아티팩트가 만료된 릴리스를 건너뜁니다. Google 폴백은 Helium에 쓸 수 없습니다.
 - **namespace:** 캐시 파일은 모드가 요청하는 심볼 목록과 정확히 맞아야 합니다. 그래서 `chromeDllHooks`의 심볼을 추가·삭제·변경하면 다음을 같은 커밋에서 합니다.
-  1. `tools/symbol-cache/config.json`의 `namespaces` 끝에 새 namespace(`s2`…)를 넣고, 새 심볼 목록 해시와 필수 심볼을 적습니다.
+  1. `tools/symbol-cache/config.json`의 `namespaces` 끝에 새 namespace(`s2`…)를 넣고, 새 심볼 목록 해시와 필수 심볼, 호출만 하는 심볼(`callOnly`)을 적습니다.
   2. 직전 namespace에는 그 목록을 쓰는 마지막 배포 태그를 `modRef`로 적어, 아직 업데이트하지 않은 사용자의 파일도 계속 만들어지게 합니다. 오래된 namespace는 지원을 끝낼 때 지웁니다.
   3. 모드의 `kSymbolCacheUrl` 끝을 새 namespace로 바꿉니다.
 
