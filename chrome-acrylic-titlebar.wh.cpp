@@ -9,7 +9,7 @@
 // @license         MIT
 // @architecture    x86-64
 // @include         chrome.exe
-// @compilerOptions -ldwmapi -lshell32
+// @compilerOptions -ldwmapi -lshell32 -lole32
 // ==/WindhawkMod==
 
 // ==WindhawkModReadme==
@@ -139,6 +139,16 @@ Default: on
 
 Adds a dark tint behind the tab strip and toolbar of incognito windows.
 
+### Installed web apps
+
+Default: off
+
+Also shows the effect in installed web apps (PWAs). Most of them have a title
+bar in their own color, and Chrome picks black or white title text to stand
+out against that color. The effect replaces the color, so the text can become
+hard to read. When this is off, installed web apps keep their own title bar.
+Applies to web app windows opened after the change.
+
 ### Hide duplicate Windows caption buttons
 
 Default: on
@@ -217,6 +227,9 @@ bardelyne (MIT), which also showed the way for an author-hosted symbol cache.
 - incognitoTint: true
   $name: Incognito tint
   $description: Add a dark tint behind the tab strip and toolbar of incognito windows.
+- webApps: false
+  $name: Installed web apps
+  $description: Also show the effect in installed web apps. Most of them have a title bar in their own color, with title text picked to stand out against it, so the text can be hard to read on the effect. When off, they keep their own title bar. Applies to web app windows opened after the change.
 - hideNativeCaptionButtons: true
   $name: Hide duplicate Windows caption buttons
   $description: Hide the Windows minimize, maximize and close buttons that would show behind Chrome's own. The Alt+Space window menu may not open in Chrome windows.
@@ -231,6 +244,7 @@ bardelyne (MIT), which also showed the way for an author-hosted symbol cache.
 
 #include <windows.h>
 #include <dwmapi.h>
+#include <propsys.h>
 #include <shellapi.h>
 
 #include <algorithm>
@@ -356,6 +370,7 @@ std::atomic<bool> g_inactiveTabs{true};
 std::atomic<bool> g_toolbar{true};
 std::atomic<bool> g_translucentControls{true};
 std::atomic<bool> g_incognitoTint{true};
+std::atomic<bool> g_webApps{false};
 std::atomic<bool> g_hideCaptions{true};
 std::atomic<bool> g_symbolCache{true};
 std::atomic<bool> g_googleSymbolsFallback{false};
@@ -466,6 +481,7 @@ void LoadSettings() {
     g_toolbar.store(Wh_GetIntSetting(L"toolbar") != 0);
     g_translucentControls.store(Wh_GetIntSetting(L"translucentControls") != 0);
     g_incognitoTint.store(Wh_GetIntSetting(L"incognitoTint") != 0);
+    g_webApps.store(Wh_GetIntSetting(L"webApps") != 0);
     g_hideCaptions.store(Wh_GetIntSetting(L"hideNativeCaptionButtons") != 0);
     // Version 1.0 used this key for downloading Chrome's symbols. Keeping it
     // keeps the network access off for users who turned that off.
@@ -480,8 +496,12 @@ void LoadSettings() {
 // time a frame paints, its HWND (views::HWNDForView) gets a property, and only
 // marked windows get the backdrop and caption-button changes. Dialogs, task
 // manager and other Chrome windows keep their native frame untouched.
+//
+// Installed web apps paint through it too. Unless the web apps setting is on,
+// their windows get another property instead and keep their own title bar.
 
 constexpr wchar_t kBrowserFrameProperty[] = L"Windhawk.ChromeAcrylicTitlebar.Frame";
+constexpr wchar_t kExcludedProperty[] = L"Windhawk.ChromeAcrylicTitlebar.Excluded";
 // Set on incognito browser windows when their frame paints, so views painted
 // later (the toolbar) can repaint the tint after clearing their background.
 constexpr wchar_t kIncognitoProperty[] = L"Windhawk.ChromeAcrylicTitlebar.Incognito";
@@ -490,6 +510,47 @@ void QueueNativeCaption();
 
 bool IsBrowserFrameWindow(HWND window) {
     return window && GetPropW(window, kBrowserFrameProperty) != nullptr;
+}
+
+// Chrome gives the window of an installed web app its own taskbar identity,
+// the AppUserModelID "<browser>._crx_<app id>[.<profile>]", when the window is
+// created. Browser windows, DevTools and windows opened with --app=<url> don't
+// have the "_crx_" part. Long parts are shortened, but their start is kept.
+bool IsWebAppWindow(HWND window) {
+    // PKEY_AppUserModel_ID
+    constexpr PROPERTYKEY kAppUserModelId = {
+        {0x9F4C2855, 0x9F79, 0x4B39, {0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3}}, 5};
+    IPropertyStore* store = nullptr;
+    if (FAILED(SHGetPropertyStoreForWindow(window, IID_PPV_ARGS(&store)))) {
+        return false;
+    }
+    PROPVARIANT value;
+    PropVariantInit(&value);
+    bool webApp = false;
+    if (SUCCEEDED(store->GetValue(kAppUserModelId, &value)) && value.vt == VT_LPWSTR &&
+        value.pwszVal) {
+        webApp = wcsstr(value.pwszVal, L"._crx_") != nullptr;
+    }
+    PropVariantClear(&value);
+    store->Release();
+    return webApp;
+}
+
+// Whether the effect stays out of this window, deciding it the first time.
+bool IsExcludedWindow(HWND window) {
+    if (GetPropW(window, kExcludedProperty)) {
+        return true;
+    }
+    if (g_webApps.load(std::memory_order_relaxed) || !IsWebAppWindow(window)) {
+        return false;
+    }
+    SetPropW(window, kExcludedProperty, reinterpret_cast<HANDLE>(1));
+    return true;
+}
+
+bool IsExcludedWindowOf(const void* view) {
+    const HWND window = g_hwndForView ? g_hwndForView(view) : nullptr;
+    return window && GetPropW(window, kExcludedProperty);
 }
 
 void MarkBrowserFrame(HWND window) {
@@ -534,8 +595,13 @@ void FrameOnPaint_Hook(void* view, void* canvas) {
         g_origFrameOnPaint(view, canvas);
         return;
     }
+    const HWND window = g_hwndForView ? g_hwndForView(view) : nullptr;
+    if (window && !IsBrowserFrameWindow(window) && IsExcludedWindow(window)) {
+        g_origFrameOnPaint(view, canvas);
+        return;
+    }
     const bool incognito = IsIncognitoFrame(view);
-    if (const HWND window = g_hwndForView ? g_hwndForView(view) : nullptr) {
+    if (window) {
         if (!IsBrowserFrameWindow(window)) {
             MarkBrowserFrame(window);
         }
@@ -616,6 +682,10 @@ void OnPaintBackground_Hook(void* view, void* canvas) {
     if (view && canvas && g_toolbarAvailable.load(std::memory_order_acquire) &&
         g_active.load(std::memory_order_acquire)) {
         const ViewRole role = GetViewRole(view);
+        if (role != ViewRole::kOther && IsExcludedWindowOf(view)) {
+            g_origOnPaintBackground(view, canvas);
+            return;
+        }
         if (role == ViewRole::kTabStripRegion) {
             // Like the frame behind it, it isn't painted.
             return;
@@ -761,6 +831,10 @@ void CornersBackgroundPaint_Hook(const void* background, void* canvas, void* vie
 // strip, the toolbar and the page. They fill with the frame color (next to the
 // vertical tab strip) or the toolbar color (next to the page).
 void FloatingCornerOnPaint_Hook(void* view, void* canvas) {
+    if (IsExcludedWindowOf(view)) {
+        g_origFloatingCornerOnPaint(view, canvas);
+        return;
+    }
     ++t_themeFillDepth;
     g_origFloatingCornerOnPaint(view, canvas);
     --t_themeFillDepth;
@@ -1081,6 +1155,7 @@ BOOL CALLBACK ForgetBrowserFrame(HWND window, LPARAM) {
     if (process == GetCurrentProcessId()) {
         RemovePropW(window, kBrowserFrameProperty);
         RemovePropW(window, kIncognitoProperty);
+        RemovePropW(window, kExcludedProperty);
     }
     return TRUE;
 }

@@ -123,6 +123,16 @@ Default: on
 
 Adds a dark tint behind the tab strip and toolbar of incognito windows.
 
+### Installed web apps
+
+Default: off
+
+Also shows the effect in installed web apps (PWAs). Most of them have a title
+bar in their own color, and Chrome picks black or white title text to stand
+out against that color. The effect replaces the color, so the text can become
+hard to read. When this is off, installed web apps keep their own title bar.
+Applies to web app windows opened after the change.
+
 ### Hide duplicate Windows caption buttons
 
 Default: on
