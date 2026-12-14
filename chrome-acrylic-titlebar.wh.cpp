@@ -149,6 +149,9 @@ out against that color. The effect replaces the color, so the text can become
 hard to read. When this is off, installed web apps keep their own title bar.
 Applies to web app windows opened after the change.
 
+Web apps that show tabs still get the tab changes from the settings above,
+such as the soft highlight for the current tab.
+
 ### Hide duplicate Windows caption buttons
 
 Default: on
