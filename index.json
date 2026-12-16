@@ -209,6 +209,28 @@
       ],
       "added": "2026-12-08"
     },
+    "159.0.8154.60": {
+      "pdbId": "18E13FADAD20425D4C4C44205044422E1",
+      "channels": [
+        "stable"
+      ],
+      "namespaces": [
+        "s1",
+        "s4"
+      ],
+      "added": "2026-12-16"
+    },
+    "159.0.8154.108": {
+      "pdbId": "73D4EE9A4F866CF94C4C44205044422E1",
+      "channels": [
+        "stable"
+      ],
+      "namespaces": [
+        "s1",
+        "s4"
+      ],
+      "added": "2026-12-16"
+    },
     "160.0.8195.7": {
       "pdbId": "53D3DABFE74D6C434C4C44205044422E1",
       "channels": [
