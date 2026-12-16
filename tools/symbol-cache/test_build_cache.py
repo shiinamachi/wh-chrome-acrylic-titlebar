@@ -288,6 +288,35 @@ class BuildTest(unittest.TestCase):
         self.assertIn('is version 9.9.9.9, expected 1.0.0.1', log)
         self.assertFalse(self.cache_file().exists())
 
+    def test_partial_rollout_without_x64_yet_is_skipped(self):
+        network = FakeNetwork()
+        # Only the arm64 image has been uploaded so far.
+        arm64_key = f'{PE_TIMESTAMP:08X}{SIZE_OF_IMAGE + 0x1000:x}'
+        network.binaries = {arm64_key: build_pe(
+            GUID, DBI_AGE, machine=0xAA64, size_of_image=SIZE_OF_IMAGE + 0x1000,
+            version=VERSION)}
+        with mock.patch.object(network, 'find_installer', not_offered):
+            code, log = self.run_main(network)
+            self.assertEqual(code, 0, log)
+            self.assertIn('skipped', log)
+            self.assertIn('no x64 chrome.dll with PE timestamp', log)
+            self.assertFalse(self.cache_file().exists())
+            # Asking for that build explicitly is a failure.
+            code, _ = self.run_main(network, '--channel', 'stable',
+                                    '--version', VERSION)
+            self.assertEqual(code, 1)
+
+    def test_x64_binary_with_other_size_fails(self):
+        network = FakeNetwork()
+        network.binaries[X64_KEY] = build_pe(
+            GUID, DBI_AGE, size_of_image=SIZE_OF_IMAGE + 0x1000,
+            version=VERSION)
+        with mock.patch.object(network, 'find_installer', not_offered):
+            code, log = self.run_main(network)
+        self.assertEqual(code, 1)
+        self.assertIn('failed', log)
+        self.assertFalse(self.cache_file().exists())
+
     def test_build_not_offered_is_skipped(self):
         network = FakeNetwork()
         network.binaries = {}

@@ -434,16 +434,23 @@ def dll_from_symbol_server(version: str, dll_path: Path, log) -> None:
                 pe = read_pe_info(f)
             except PdbError:  # A 32-bit image
                 pe = None
-        if (pe and pe.machine == IMAGE_FILE_MACHINE_AMD64 and
-                pe.timestamp == timestamp and
-                pe.size_of_image == size_of_image):
-            if pe.file_version != version:
-                raise BuildError(f'chrome.dll {key} is version '
-                                 f'{pe.file_version}, expected {version}')
-            return
-        log(f'{version}: {key} is not an x64 image')
+        if not pe or pe.machine != IMAGE_FILE_MACHINE_AMD64:
+            log(f'{version}: {key} is not an x64 image')
+            continue
+        if pe.timestamp != timestamp or pe.size_of_image != size_of_image:
+            dll_path.unlink(missing_ok=True)
+            raise BuildError(f'chrome.dll {key} has PE timestamp '
+                             f'{pe.timestamp:08X} and SizeOfImage '
+                             f'{pe.size_of_image:x}')
+        if pe.file_version != version:
+            raise BuildError(f'chrome.dll {key} is version '
+                             f'{pe.file_version}, expected {version}')
+        return
     dll_path.unlink(missing_ok=True)
-    raise BuildError(f'no x64 chrome.dll with PE timestamp {timestamp:08X}')
+    # The architectures are uploaded one by one, hours apart: arm64 can be
+    # there while x64 is not yet (159.0.8154.107).
+    raise NotOffered(f'the symbol server has no x64 chrome.dll with PE '
+                     f'timestamp {timestamp:08X} yet')
 
 
 def build_one(target: Target, ap: str, names: list[str], namespace: str,
