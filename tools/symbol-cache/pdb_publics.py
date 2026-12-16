@@ -264,6 +264,31 @@ class PeInfo:
     file_version: str | None = None
 
 
+@dataclass(frozen=True)
+class PeHeader:
+    machine: int
+    timestamp: int
+    size_of_image: int
+
+
+def read_pe_header(head: bytes) -> PeHeader:
+    """Reads the machine, timestamp and SizeOfImage from the first bytes of a
+    PE image, 32-bit or 64-bit."""
+    if head[:2] != b'MZ' or len(head) < 0x40:
+        raise PdbError('Not a PE file')
+    (pe, ) = struct.unpack_from('<I', head, 0x3C)
+    if head[pe:pe + 4] != b'PE\x00\x00' or len(head) < pe + 24 + 60:
+        raise PdbError('Not a PE file')
+    machine, _num_sections, timestamp = struct.unpack_from('<HHI', head,
+                                                           pe + 4)
+    (magic, ) = struct.unpack_from('<H', head, pe + 24)
+    if magic not in (0x10B, 0x20B):
+        raise PdbError(f'Unknown optional header magic {magic:#x}')
+    # SizeOfImage has the same offset in PE32 and PE32+.
+    (size_of_image, ) = struct.unpack_from('<I', head, pe + 24 + 56)
+    return PeHeader(machine, timestamp, size_of_image)
+
+
 def read_pe_info(file: BinaryIO) -> PeInfo:
     """Reads the CodeView (RSDS) PDB reference, the machine and the file
     version of a 64-bit PE image."""

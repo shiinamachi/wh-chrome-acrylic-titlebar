@@ -48,7 +48,8 @@ import helium  # noqa: E402
 import sevenzip  # noqa: E402
 from mod_symbols import symbols_from_mod_source  # noqa: E402
 from pdb_publics import (IMAGE_FILE_MACHINE_AMD64, Pdb,  # noqa: E402
-                         PdbError, find_publics, read_pe_info)
+                         PdbError, find_publics, read_pe_header,
+                         read_pe_info)
 
 CONFIG_PATH = Path(__file__).resolve().parent / 'config.json'
 
@@ -73,6 +74,9 @@ VERSION_PATTERN = re.compile(r'\d{1,5}(\.\d{1,5}){3}')
 CACHE_SEPARATOR = '#'
 TIMEOUT = 60
 COPY_CHUNK = 1 << 20
+# Enough of a chrome.dll for its PE headers.
+PE_HEADER_SIZE = 4096
+HEAD_CHUNK = 64 << 10
 
 
 class BuildError(Exception):
@@ -208,6 +212,16 @@ def download_from_symbol_server(url: str, path: Path) -> None:
             shutil.copyfileobj(response, out, COPY_CHUNK)
 
 
+def read_gunzip_head(source: BinaryIO, size: int) -> bytes:
+    """The first `size` bytes of a gzip stream, reading no more of the
+    source than it takes."""
+    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    head = b''
+    while len(head) < size and (chunk := source.read(HEAD_CHUNK)):
+        head += decompressor.decompress(chunk, size - len(head))
+    return head
+
+
 def download_pdb(pdb_id: str, path: Path) -> None:
     download_from_symbol_server(
         f'{SYMBOL_SERVER}/chrome.dll.pdb/{pdb_id}/chrome.dll.pdb', path)
@@ -216,6 +230,16 @@ def download_pdb(pdb_id: str, path: Path) -> None:
 def download_binary(key: str, path: Path) -> None:
     download_from_symbol_server(
         f'{SYMBOL_SERVER}/chrome.dll/{key}/chrome.dll', path)
+
+
+def binary_header(key: str) -> bytes:
+    """The PE headers of a chrome.dll on the symbol server. Only the start of
+    the file is read; the connection is closed before the rest comes."""
+    url = f'{SYMBOL_SERVER}/chrome.dll/{key}/chrome.dll'
+    with _request(url, headers={'Accept-Encoding': 'gzip'}) as response:
+        if response.headers.get('Content-Encoding', '').lower() == 'gzip':
+            return read_gunzip_head(response, PE_HEADER_SIZE)
+        return response.read(PE_HEADER_SIZE)
 
 
 # Builds that Omaha doesn't hand out
@@ -427,21 +451,25 @@ def dll_from_symbol_server(version: str, dll_path: Path, log) -> None:
         raise NotOffered(f'the symbol server has no chrome.dll with PE '
                          f'timestamp {timestamp:08X}')
     for key, size_of_image in binaries:
+        # The headers tell the architecture: the x86 and arm64 images, about
+        # 130 MB each, are passed over without downloading them.
+        header = read_pe_header(binary_header(key))
+        if header.machine != IMAGE_FILE_MACHINE_AMD64:
+            log(f'{version}: {key} is not an x64 image')
+            continue
+        if (header.timestamp != timestamp or
+                header.size_of_image != size_of_image):
+            raise BuildError(f'chrome.dll {key} has PE timestamp '
+                             f'{header.timestamp:08X} and SizeOfImage '
+                             f'{header.size_of_image:x}')
         log(f'{version}: downloading chrome.dll {key} from the symbol server')
         download_binary(key, dll_path)
         with dll_path.open('rb') as f:
-            try:
-                pe = read_pe_info(f)
-            except PdbError:  # A 32-bit image
-                pe = None
-        if not pe or pe.machine != IMAGE_FILE_MACHINE_AMD64:
-            log(f'{version}: {key} is not an x64 image')
-            continue
-        if pe.timestamp != timestamp or pe.size_of_image != size_of_image:
+            pe = read_pe_info(f)
+        if (pe.machine, pe.timestamp, pe.size_of_image) != (
+                header.machine, header.timestamp, header.size_of_image):
             dll_path.unlink(missing_ok=True)
-            raise BuildError(f'chrome.dll {key} has PE timestamp '
-                             f'{pe.timestamp:08X} and SizeOfImage '
-                             f'{pe.size_of_image:x}')
+            raise BuildError(f'chrome.dll {key} changed while downloading')
         if pe.file_version != version:
             raise BuildError(f'chrome.dll {key} is version '
                              f'{pe.file_version}, expected {version}')

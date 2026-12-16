@@ -25,7 +25,7 @@ from build_cache import (BuildError, Installer,  # noqa: E402
                          binary_timestamp, cache_content, copy_gunzip,
                          parse_binary_list, parse_omaha_response,
                          parse_serving_versions, parse_tag_commit_time,
-                         save_index, symbols_sha256)
+                         read_gunzip_head, save_index, symbols_sha256)
 from test_pdb_publics import (DBI_AGE, GUID, build_pdb, build_pe,  # noqa: E402
                               pub32)
 from mod_symbols import (hooked_symbols_from_mod_source,  # noqa: E402
@@ -83,6 +83,7 @@ class FakeNetwork:
             X64_KEY: build_pe(GUID, DBI_AGE, version=VERSION),
         }
         self.binary_downloads: list[str] = []
+        self.header_downloads: list[str] = []
 
     def serving_versions(self, channel: str) -> list[str]:
         return [VERSION]
@@ -108,6 +109,10 @@ class FakeNetwork:
             {'items': [{'name': f'chrome.dll/{key}/chrome.dll'}
                        for key in self.binaries]}, timestamp)
 
+    def binary_header(self, key: str) -> bytes:
+        self.header_downloads.append(key)
+        return self.binaries[key][:build_cache.PE_HEADER_SIZE]
+
     def download_binary(self, key: str, path: Path) -> None:
         self.binary_downloads.append(key)
         path.write_bytes(self.binaries[key])
@@ -122,6 +127,7 @@ class FakeNetwork:
                 download_pdb=self.download_pdb,
                 tag_commit_time=self.tag_commit_time,
                 symbol_server_binaries=self.symbol_server_binaries,
+                binary_header=self.binary_header,
                 download_binary=self.download_binary):
             yield
 
@@ -264,7 +270,7 @@ class BuildTest(unittest.TestCase):
     def test_partial_rollout_comes_from_symbol_server(self):
         network = FakeNetwork()
         # An arm64 image with the same timestamp and a larger SizeOfImage is
-        # tried first and passed over.
+        # tried first and passed over without downloading it.
         arm64_key = f'{PE_TIMESTAMP:08X}{SIZE_OF_IMAGE + 0x1000:x}'
         network.binaries[arm64_key] = build_pe(
             GUID, DBI_AGE, machine=0xAA64, size_of_image=SIZE_OF_IMAGE + 0x1000,
@@ -272,7 +278,8 @@ class BuildTest(unittest.TestCase):
         with mock.patch.object(network, 'find_installer', not_offered):
             code, log = self.run_main(network)
         self.assertEqual(code, 0, log)
-        self.assertEqual(network.binary_downloads, [arm64_key, X64_KEY])
+        self.assertEqual(network.header_downloads, [arm64_key, X64_KEY])
+        self.assertEqual(network.binary_downloads, [X64_KEY])
         self.assertEqual(network.installer_downloads, 0)
         self.assertIn(f'{arm64_key} is not an x64 image', log)
         self.assertTrue(self.cache_file().exists())
@@ -301,6 +308,7 @@ class BuildTest(unittest.TestCase):
             self.assertIn('skipped', log)
             self.assertIn('no x64 chrome.dll with PE timestamp', log)
             self.assertFalse(self.cache_file().exists())
+            self.assertEqual(network.binary_downloads, [])
             # Asking for that build explicitly is a failure.
             code, _ = self.run_main(network, '--channel', 'stable',
                                     '--version', VERSION)
@@ -316,6 +324,7 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('failed', log)
         self.assertFalse(self.cache_file().exists())
+        self.assertEqual(network.binary_downloads, [])
 
     def test_build_not_offered_is_skipped(self):
         network = FakeNetwork()
@@ -659,6 +668,14 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(out.getvalue(), data)
         with self.assertRaises(BuildError):
             copy_gunzip(io.BytesIO(gzip.compress(data)[:-100]), io.BytesIO())
+
+    def test_read_gunzip_head(self):
+        data = os.urandom(3 << 20)
+        source = io.BytesIO(gzip.compress(data))
+        self.assertEqual(read_gunzip_head(source, 4096), data[:4096])
+        self.assertLess(source.tell(), 1 << 20)
+        self.assertEqual(read_gunzip_head(io.BytesIO(gzip.compress(b'ab')),
+                                          4096), b'ab')
 
     def test_cache_content_rejects_separator(self):
         with self.assertRaises(BuildError):

@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pdb_publics  # noqa: E402
 from mod_symbols import symbols_from_mod_source  # noqa: E402
 from pdb_publics import (S_PUB32, Pdb, PdbError, find_publics,  # noqa: E402
-                         format_pdb_id, read_pe_info)
+                         format_pdb_id, read_pe_header, read_pe_info)
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -192,7 +192,7 @@ class PdbTest(unittest.TestCase):
 
 def build_pe(guid: uuid.UUID, age: int, *, machine: int = 0x8664,
              timestamp: int = 0x6AF4D8FF, size_of_image: int = 0x12DC1000,
-             version: str | None = None) -> bytes:
+             version: str | None = None, magic: int = 0x20B) -> bytes:
     pe = 0x80
     opt_size = 240
     sections = pe + 24 + opt_size
@@ -207,7 +207,7 @@ def build_pe(guid: uuid.UUID, age: int, *, machine: int = 0x8664,
     data[pe:pe + 4] = b'PE\x00\x00'
     struct.pack_into('<HHI', data, pe + 4, machine, 1, timestamp)
     struct.pack_into('<H', data, pe + 20, opt_size)
-    struct.pack_into('<H', data, pe + 24, 0x20B)
+    struct.pack_into('<H', data, pe + 24, magic)
     struct.pack_into('<I', data, pe + 24 + 56, size_of_image)
     # Debug data directory: RVA 0x1000 maps to file offset 0x200.
     struct.pack_into('<II', data, pe + 24 + 112 + 6 * 8, 0x1000, 2 * 28)
@@ -235,6 +235,22 @@ def build_pe(guid: uuid.UUID, age: int, *, machine: int = 0x8664,
 
 
 class PeTest(unittest.TestCase):
+
+    def test_read_pe_header(self):
+        for machine, magic in ((0x8664, 0x20B), (0xAA64, 0x20B),
+                               (0x14C, 0x10B)):
+            header = read_pe_header(build_pe(
+                GUID, 1, machine=machine, magic=magic, timestamp=0x6B207799,
+                size_of_image=0x11E14000)[:4096])
+            self.assertEqual((header.machine, header.timestamp,
+                              header.size_of_image),
+                             (machine, 0x6B207799, 0x11E14000))
+        with self.assertRaises(PdbError):
+            read_pe_header(b'MZ' + b'\x00' * 100)
+        with self.assertRaises(PdbError):
+            read_pe_header(build_pe(GUID, 1, magic=0x107))
+        with self.assertRaises(PdbError):
+            read_pe_header(build_pe(GUID, 1)[:0x90])
 
     def test_read_pe_info(self):
         info = read_pe_info(io.BytesIO(build_pe(GUID, 1)))
