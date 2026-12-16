@@ -67,7 +67,7 @@ Omaha가 주지 않는 빌드도 심볼 서버에 `chrome.dll`이 있습니다. 
   - .37·.38·.88~.91, 159.0.8154.33·.58, 160.0.8195.7에서도 모두 맞았습니다.
 - 그 timestamp로 목록을 조회하면(`https://storage.googleapis.com/storage/v1/b/chromium-browser-symsrv/o?prefix=chrome.dll/<timestamp>`) x86·arm64·x64 세 개가 나옵니다. 확인한 빌드에서는 x64의 SizeOfImage가 가장 컸습니다(158: `1130e000`·`11b91000`·`12fc0000`).
 - `6B0E039412fc0000`을 받아 보니 PDB ID가 작성자 PC의 .107 `chrome.dll`과 같았습니다(`3626FC59C80C5FFA4C4C44205044422E1`). 배포가 끝난 뒤에도 받을 수 있습니다.
-- 생성기는 Omaha가 `noupdate`이면 이 방법으로 바꿉니다. SizeOfImage가 큰 것부터 받아, x64이고 timestamp·SizeOfImage가 키와 같으며 버전 리소스(`VS_FIXEDFILEINFO`)가 요청한 버전과 같은 파일을 씁니다. 버전이나 SizeOfImage가 다르면 실패로 표시합니다. 목록에 없거나 x64가 아직 없으면 건너뛰고 다음 실행에서 다시 봅니다. 세 아키텍처는 몇 시간씩 간격을 두고 따로 올라옵니다. 159.0.8154.107은 배포 시작 하루 뒤에도 arm64(`6B20779911e14000`)만 있었습니다.
+- 생성기는 Omaha가 `noupdate`이면 이 방법으로 바꿉니다. SizeOfImage가 큰 것부터 파일 앞부분(압축을 푼 4 KB)의 PE 헤더만 받아 아키텍처를 보고, x64만 전체를 받습니다. x64이고 timestamp·SizeOfImage가 키와 같으며 버전 리소스(`VS_FIXEDFILEINFO`)가 요청한 버전과 같은 파일을 씁니다. 버전이나 SizeOfImage가 다르면 실패로 표시합니다. 목록에 없거나 x64가 아직 없으면 건너뛰고 다음 실행에서 다시 봅니다. 세 아키텍처는 몇 시간씩 간격을 두고 따로 올라옵니다. 159.0.8154.107은 배포 시작 하루 뒤에도 arm64(`6B20779911e14000`)만 있었습니다.
 - 설치 파일과 달리 비교할 sha256이 없습니다. HTTPS, gzip CRC, 위 세 가지 확인, 그리고 PDB의 GUID·age 일치로 대신합니다.
 
 ### Helium (2026-12-05 확인, 이슈 #1)
