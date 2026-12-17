@@ -252,6 +252,39 @@
       ],
       "added": "2026-12-16"
     },
+    "159.0.8154.110": {
+      "pdbId": "C4AE2B823437458E4C4C44205044422E1",
+      "channels": [
+        "stable"
+      ],
+      "namespaces": [
+        "s1",
+        "s4"
+      ],
+      "added": "2026-12-17"
+    },
+    "159.0.8154.112": {
+      "pdbId": "E922CFF5A6FA52DE4C4C44205044422E1",
+      "channels": [
+        "stable"
+      ],
+      "namespaces": [
+        "s1",
+        "s4"
+      ],
+      "added": "2026-12-17"
+    },
+    "159.0.8154.113": {
+      "pdbId": "841189E7A4F44DB54C4C44205044422E1",
+      "channels": [
+        "stable"
+      ],
+      "namespaces": [
+        "s1",
+        "s4"
+      ],
+      "added": "2026-12-17"
+    },
     "160.0.8195.7": {
       "pdbId": "53D3DABFE74D6C434C4C44205044422E1",
       "channels": [
