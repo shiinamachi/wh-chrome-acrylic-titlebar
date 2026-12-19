@@ -16,7 +16,7 @@ Incognito windows get a darker tint, so you can still tell them apart:
   (Settings > Personalization > Colors).
 - Google Chrome, 64-bit. The symbol cache covers the Stable and Beta
   channels; for other channels, see "If the effect doesn't appear" below.
-  Tested with Chrome 158.
+  Tested with Chrome 158 and 159.
 - [Helium](https://github.com/imputnet/helium-windows), 64-bit, also works:
   the symbol cache covers its releases too.
 
