@@ -1417,7 +1417,7 @@ bool ResolveAddresses(HMODULE module, void** result) {
         {{L"?GetColor@ColorProvider@ui@@QEBAIH@Z"},
          &address[kGetColor], nullptr, true},
         // std::string ChromeColorIdName(ui::ColorId)
-        // Not called: only its sorted {ColorId, name} table is read (see
+        // Not called: only the name table it points to is read (see
         // ResolveColorIds), because it reports an error for unknown ids.
         {{L"?ChromeColorIdName@@YA?AV?$basic_string@DU?$char_traits@D@__Cr@std@@V?$allocator@D@23@@__Cr@std@@H@Z"},
          &address[kChromeColorIdName], nullptr, true},
